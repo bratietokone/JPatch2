@@ -1,6 +1,6 @@
 use crate::logging::{LogSink, Logger};
 use crate::updater::{self, InstallOptions};
-use std::ffi::OsStr;
+use std::ffi::{c_void, OsStr};
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
@@ -11,10 +11,28 @@ use winapi::shared::minwindef::{DWORD, HINSTANCE, LPARAM, LRESULT, UINT, WPARAM}
 use winapi::shared::windef::{HBRUSH, HFONT, HMENU, HWND};
 use winapi::um::commdlg::{GetOpenFileNameW, OPENFILENAMEW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST};
 use winapi::um::libloaderapi::GetModuleHandleW;
-use winapi::um::shlobj::SHGetPathFromIDListW;
-use winapi::um::shlobj_core::{BROWSEINFOW, BIF_RETURNONLYFSDIRS, SHBrowseForFolderW};
 use winapi::um::winuser::*;
 use winapi::um::wingdi::{GetStockObject, DEFAULT_GUI_FONT};
+
+#[repr(C)]
+struct BrowseInfoW {
+    hwnd_owner: HWND,
+    pidl_root: *const c_void,
+    psz_display_name: *mut u16,
+    lpsz_title: *const u16,
+    ul_flags: UINT,
+    lpfn: *mut c_void,
+    l_param: LPARAM,
+    i_image: i32,
+}
+
+const BIF_RETURNONLYFSDIRS_LOCAL: UINT = 0x0001;
+
+#[link(name = "shell32")]
+extern "system" {
+    fn SHBrowseForFolderW(lpbi: *const BrowseInfoW) -> *mut c_void;
+    fn SHGetPathFromIDListW(pidl: *const c_void, psz_path: *mut u16) -> i32;
+}
 
 const ID_TARGET: usize = 1001;
 const ID_TARGET_BROWSE: usize = 1002;
@@ -73,15 +91,15 @@ fn browse_zip(owner: HWND) -> Option<PathBuf> {
 fn browse_folder(owner: HWND) -> Option<PathBuf> {
     unsafe {
         let title = w("Выберите директорию JUPITER");
-        let mut bi: BROWSEINFOW = zeroed();
-        bi.hwndOwner = owner;
-        bi.lpszTitle = title.as_ptr();
-        bi.ulFlags = BIF_RETURNONLYFSDIRS;
-        let pidl = SHBrowseForFolderW(&mut bi);
+        let mut bi: BrowseInfoW = zeroed();
+        bi.hwnd_owner = owner;
+        bi.lpsz_title = title.as_ptr();
+        bi.ul_flags = BIF_RETURNONLYFSDIRS_LOCAL;
+        let pidl = SHBrowseForFolderW(&bi);
         if pidl.is_null() { return None; }
         let mut path = vec![0u16; 32768];
         let ok = SHGetPathFromIDListW(pidl, path.as_mut_ptr());
-        winapi::um::combaseapi::CoTaskMemFree(pidl as *mut _);
+        winapi::um::combaseapi::CoTaskMemFree(pidl);
         if ok == 0 { return None; }
         let n = path.iter().position(|&x| x == 0).unwrap_or(0);
         Some(PathBuf::from(String::from_utf16_lossy(&path[..n])))

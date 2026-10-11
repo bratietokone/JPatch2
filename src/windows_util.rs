@@ -122,13 +122,32 @@ pub fn disconnect_other_rdp_sessions(logger: &Arc<Logger>) {
 }
 
 pub fn stop_jupiter_processes(logger: &Arc<Logger>) -> Result<(), String> {
-    const PROCESSES: &[&str] = &["Domino8", "run", "chp", "SWPlayer"];
+    const PROCESSES: &[(&str, bool)] = &[
+        ("Domino8", false),
+        ("run", false),
+        ("chp", true),
+        ("SWPlayer", false),
+        ("showfastreport", false),
+    ];
+
     logger.info("Остановка процессов Jupiter");
-    for name in PROCESSES {
+    for (name, kill_tree) in PROCESSES {
         let image = format!("{}.exe", name);
-        let output = hidden("taskkill.exe").args(["/F", "/IM", &image]).output();
+        let mut command = hidden("taskkill.exe");
+        command.arg("/F");
+        if *kill_tree {
+            command.arg("/T");
+            logger.info(format!("Остановка {} и всех дочерних процессов", image));
+        }
+        let output = command.args(["/IM", &image]).output();
         match output {
-            Ok(o) if o.status.success() => logger.info(format!("{} остановлен", image)),
+            Ok(o) if o.status.success() => {
+                if *kill_tree {
+                    logger.info(format!("{} и дерево дочерних процессов остановлены", image));
+                } else {
+                    logger.info(format!("{} остановлен", image));
+                }
+            }
             Ok(_) => logger.info(format!("{} не запущен или уже остановлен", image)),
             Err(e) => logger.warn(format!("Не удалось выполнить taskkill для {}: {}", image, e)),
         }

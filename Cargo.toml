@@ -15,7 +15,7 @@ zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
 winapi = { version = "0.3.9", features = [
     "commdlg", "combaseapi", "fileapi", "handleapi", "libloaderapi",
     "processthreadsapi", "processenv", "shlobj", "synchapi", "winbase",
-    "wincon", "wingdi", "winnt", "winuser", "winver", "shlobj_core", "verrsrc"
+    "wincon", "wingdi", "winnt", "winuser", "winver"
 ] }
 
 [build-dependencies]

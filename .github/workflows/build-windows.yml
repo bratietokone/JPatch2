@@ -69,7 +69,7 @@ jobs:
           $version = $match.Matches[0].Groups[1].Value
           $content = Get-Content CHANGELOG.md -Raw
           $escaped = [regex]::Escape($version)
-          $entry = [regex]::Match($content, "(?ms)^##\s+$escaped\s+—.*?(?=^##\s+|\z)")
+          $entry = [regex]::Match($content, "(?ms)^##\s+$escaped\b.*?(?=^##\s+|\z)")
           if (-not $entry.Success) {
             throw "В CHANGELOG.md не найден раздел для версии $version"
           }

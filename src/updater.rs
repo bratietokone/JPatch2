@@ -1,0 +1,125 @@
+use crate::ini::{self, LastUpdate};
+use crate::logging::Logger;
+use crate::windows_util;
+use crate::zip_util;
+use chrono::NaiveDateTime;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+#[derive(Debug, Clone)]
+pub struct InstallOptions {
+    pub target: PathBuf,
+    pub patch: PathBuf,
+    pub force: bool,
+}
+
+pub fn parse_patch_datetime(path: &Path) -> Result<NaiveDateTime, String> {
+    let name = path.file_name().and_then(|x| x.to_str())
+        .ok_or_else(|| "Имя архива обновления не является корректной Unicode-строкой".to_string())?;
+    let upper = name.to_uppercase();
+    let marker = "JUPITER ";
+    let pos = upper.find(marker).ok_or_else(|| "Имя патча должно содержать 'JUPITER YYYY-MM-DD HH-MM'".to_string())?;
+    let start = pos + marker.len();
+    let end = start + 16;
+    if end > name.len() { return Err("Имя патча должно содержать дату: JUPITER YYYY-MM-DD HH-MM".to_string()); }
+    NaiveDateTime::parse_from_str(&name[start..end], "%Y-%m-%d %H-%M")
+        .map_err(|_| "Не удалось определить дату патча из имени JUPITER YYYY-MM-DD HH-MM".to_string())
+}
+
+pub fn inspect_target(target: &Path) -> Result<String, String> {
+    for dir in ["BIN", "PROJECT", "config"] {
+        if !target.join(dir).is_dir() { return Err(format!("Не найден каталог {}", dir)); }
+    }
+    let domino = target.join("BIN").join("domino8.exe");
+    if !domino.is_file() { return Err("Не найден BIN\\domino8.exe".to_string()); }
+    let ver = windows_util::file_version(&domino).unwrap_or_else(|_| "не определена".to_string());
+    let run_ini = target.join("BIN").join("run.ini");
+    let lu = match ini::read_last_update(&run_ini) {
+        LastUpdate::Valid(v) => v.format("%d.%m.%Y %H:%M:%S").to_string(),
+        LastUpdate::Missing(e) => format!("не определен ({})", e),
+    };
+    Ok(format!("Jupiter найден | Domino8: {} | LAST_UPDATE: {}", ver, lu))
+}
+
+fn validate_target_structure(target: &Path, logger: &Arc<Logger>) -> Result<(), String> {
+    logger.info(format!("Директория Jupiter: {}", target.display()));
+    for dir in ["BIN", "PROJECT", "config"] {
+        let p = target.join(dir);
+        if !p.is_dir() { return Err(format!("Не найден обязательный каталог {}", p.display())); }
+        logger.info(format!("{}: OK", dir));
+    }
+    let domino = target.join("BIN").join("domino8.exe");
+    if !domino.is_file() { return Err(format!("Не найден {}", domino.display())); }
+    logger.info("BIN\\domino8.exe: OK");
+    match windows_util::file_version(&domino) {
+        Ok(v) => logger.info(format!("Domino8 version: {}", v)),
+        Err(e) => logger.warn(e),
+    }
+    Ok(())
+}
+
+pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), String> {
+    logger.info("JPatch2 2.0.0: начало обновления");
+    logger.info(format!("Режим force: {}", if opt.force { "ON" } else { "OFF" }));
+    validate_target_structure(&opt.target, logger)?;
+
+    let run_ini = opt.target.join("BIN").join("run.ini");
+    logger.info("Чтение BIN\\run.ini / [common] LAST_UPDATE");
+    let last = ini::read_last_update(&run_ini);
+    let (installed, can_write_last_update) = match &last {
+        LastUpdate::Valid(v) => {
+            logger.info(format!("LAST_UPDATE: {}", v.format("%d/%m/%Y %H:%M:%S")));
+            (Some(*v), true)
+        }
+        LastUpdate::Missing(reason) => {
+            if !opt.force { return Err(format!("{}. Для принудительной установки используйте --force", reason)); }
+            logger.warn(reason);
+            logger.warn("Использован --force: установка продолжится без редактирования run.ini");
+            (None, false)
+        }
+    };
+
+    if !opt.patch.is_file() { return Err(format!("Архив обновления не найден: {}", opt.patch.display())); }
+    logger.info(format!("Архив обновления: {}", opt.patch.display()));
+    let patch_dt = parse_patch_datetime(&opt.patch)?;
+    logger.info(format!("Дата патча: {}", patch_dt.format("%d/%m/%Y %H:%M:%S")));
+    let count = zip_util::validate_patch(&opt.patch)?;
+    logger.info(format!("Проверка архива обновления: OK (записей: {})", count));
+
+    if let Some(installed) = installed {
+        if patch_dt <= installed {
+            if !opt.force {
+                return Err(format!("Патч {} не новее LAST_UPDATE {}. Для принудительной установки используйте --force",
+                    patch_dt.format("%d/%m/%Y %H:%M:%S"), installed.format("%d/%m/%Y %H:%M:%S")));
+            }
+            logger.warn("Выбранный патч не новее установленного; --force разрешает продолжить");
+        }
+    }
+
+    windows_util::disconnect_other_rdp_sessions(logger);
+    windows_util::stop_jupiter_processes(logger)?;
+    zip_util::check_rw_access(&opt.target, logger)?;
+
+    let backup = zip_util::backup_path(&opt.target);
+    zip_util::create_backup(&opt.target, &backup, logger)?;
+    if let Err(e) = zip_util::verify_backup(&backup, logger) {
+        logger.error(format!("Резервная копия не прошла проверку: {}", e));
+        return Err("Обновление отменено: резервная копия не прошла обязательную проверку".to_string());
+    }
+
+    zip_util::extract_patch(&opt.patch, &opt.target, logger)?;
+
+    if can_write_last_update {
+        logger.info("Обновление LAST_UPDATE");
+        ini::write_last_update(&run_ini, patch_dt)?;
+        match ini::read_last_update(&run_ini) {
+            LastUpdate::Valid(v) if v == patch_dt => logger.info(format!("LAST_UPDATE = {}", v.format("%d/%m/%Y %H:%M:%S"))),
+            _ => return Err("Не удалось подтвердить новое значение LAST_UPDATE".to_string()),
+        }
+    } else {
+        logger.warn("LAST_UPDATE не изменялся (--force при отсутствующем/некорректном run.ini)");
+    }
+
+    logger.success("Обновление Jupiter завершено успешно");
+    Ok(())
+}

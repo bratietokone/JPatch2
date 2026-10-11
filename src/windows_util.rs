@@ -2,13 +2,14 @@ use crate::logging::Logger;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr::null_mut;
 use std::sync::Arc;
 use winapi::shared::minwindef::{DWORD, LPVOID};
+use winapi::um::fileapi::{GetDriveTypeW, GetLogicalDrives};
 use winapi::um::processthreadsapi::{GetCurrentProcessId, ProcessIdToSessionId};
-use winapi::um::winbase::CREATE_NO_WINDOW;
+use winapi::um::winbase::{CREATE_NO_WINDOW, DRIVE_FIXED};
 use winapi::um::winver::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 
 #[repr(C)]
@@ -33,6 +34,22 @@ fn hidden(program: &str) -> Command {
     let mut cmd = Command::new(program);
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd
+}
+
+pub fn fixed_drive_roots() -> Vec<PathBuf> {
+    let mask = unsafe { GetLogicalDrives() };
+    let mut roots = Vec::new();
+    for i in 0..26u32 {
+        if mask & (1u32 << i) == 0 { continue; }
+        let letter = (b'A' + i as u8) as char;
+        let root = format!("{}:\\", letter);
+        let root_w = wide(OsStr::new(&root));
+        let drive_type = unsafe { GetDriveTypeW(root_w.as_ptr()) };
+        if drive_type == DRIVE_FIXED {
+            roots.push(PathBuf::from(root));
+        }
+    }
+    roots
 }
 
 pub fn file_version(path: &Path) -> Result<String, String> {

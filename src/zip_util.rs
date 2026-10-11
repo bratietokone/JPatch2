@@ -1,7 +1,7 @@
 use crate::logging::Logger;
 use chrono::{Duration, Local};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use zip::write::FileOptions;

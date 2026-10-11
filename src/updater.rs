@@ -3,6 +3,7 @@ use crate::logging::Logger;
 use crate::windows_util;
 use crate::zip_util;
 use chrono::NaiveDateTime;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -31,6 +32,44 @@ pub struct PatchInfo {
 fn has_jupiter_structure(path: &Path) -> bool {
     ["BIN", "PROJECT", "config"].iter().all(|dir| path.join(dir).is_dir())
         && path.join("BIN").join("domino8.exe").is_file()
+}
+
+pub fn find_jupiter_installations() -> Vec<PathBuf> {
+    fn push_candidate(path: PathBuf, found: &mut Vec<PathBuf>, seen: &mut HashSet<String>) {
+        if !has_jupiter_structure(&path) { return; }
+        let key = path.to_string_lossy().to_ascii_lowercase();
+        if seen.insert(key) { found.push(path); }
+    }
+
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    for root in windows_util::fixed_drive_roots() {
+        for candidate in [
+            root.join("JUPITER"),
+            root.join("JP").join("JUPITER"),
+            root.join("JP_11.7").join("JUPITER"),
+        ] {
+            push_candidate(candidate, &mut found, &mut seen);
+        }
+
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let Ok(file_type) = entry.file_type() else { continue; };
+                if !file_type.is_dir() { continue; }
+                let dir = entry.path();
+                let is_jupiter = dir.file_name()
+                    .and_then(|v| v.to_str())
+                    .map(|v| v.eq_ignore_ascii_case("JUPITER"))
+                    .unwrap_or(false);
+                if is_jupiter {
+                    push_candidate(dir.clone(), &mut found, &mut seen);
+                }
+                push_candidate(dir.join("JUPITER"), &mut found, &mut seen);
+            }
+        }
+    }
+    found.sort_by_key(|p| p.to_string_lossy().to_ascii_lowercase());
+    found
 }
 
 pub fn resolve_target(selected: &Path) -> Result<PathBuf, String> {

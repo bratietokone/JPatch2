@@ -185,7 +185,7 @@ cargo build --release --target x86_64-pc-windows-msvc
 
 ## GitHub Releases
 
-Официальный GitHub Release создаётся автоматически только при push тега вида `vX.Y.Z`.
+Официальный GitHub Release публикуется по тегу вида `vX.Y.Z`. Для релизного процесса также поддерживается явный commit с сообщением `Release vX.Y.Z`: после успешных тестов workflow создаёт соответствующий тег, а tag-workflow публикует Release.
 
 Перед публикацией workflow обязательно:
 
@@ -193,19 +193,25 @@ cargo build --release --target x86_64-pc-windows-msvc
 2. запускает все тесты;
 3. собирает Windows x64 release;
 4. формирует `SHA256.txt`;
-5. берёт описание текущей версии из `CHANGELOG.md`;
-6. создаёт GitHub Release и прикладывает `JPatch2.exe`, `SHA256.txt`, `README.md` и `CHANGELOG.md`.
+5. находит предыдущий **опубликованный** GitHub Release;
+6. формирует Release Notes из всех секций `CHANGELOG.md` после предыдущего опубликованного релиза до текущей версии включительно;
+7. создаёт GitHub Release и прикладывает `JPatch2.exe`, `SHA256.txt`, `README.md` и `CHANGELOG.md`.
 
-Для выпуска 2.1.4 после проверки:
+Например, если опубликованы `v2.1.0` и затем `v2.1.5`, описание `v2.1.5` включает изменения `2.1.1`, `2.1.2`, `2.1.3`, `2.1.4` и `2.1.5`.
 
-```powershell
-git checkout main
-git pull
-git tag v2.1.4
-git push origin v2.1.4
+Рекомендуемый выпуск следующей версии:
+
+```text
+Release vX.Y.Z
 ```
 
-После push тега GitHub Actions сам создаст Release `JPatch2 2.1.4`.
+Такое сообщение commit используется только после того, как версия в `Cargo.toml` и секция версии в `CHANGELOG.md` уже подготовлены. Если нужно исправить только описание или документацию уже существующего Release, используется commit:
+
+```text
+Refresh release vX.Y.Z
+```
+
+При refresh workflow обновляет Release Notes, `README.md` и `CHANGELOG.md`, но не заменяет опубликованный `JPatch2.exe` и `SHA256.txt`.
 
 ## История изменений
 

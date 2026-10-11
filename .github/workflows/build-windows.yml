@@ -52,6 +52,7 @@ jobs:
           Copy-Item target\x86_64-pc-windows-msvc\release\JPatch2.exe dist\JPatch2.exe
           Copy-Item README.md dist\README.md
           Copy-Item CHANGELOG.md dist\CHANGELOG.md
+          Copy-Item src\gui_v3.rs dist\gui_v3.rs
           Get-FileHash dist\JPatch2.exe -Algorithm SHA256 | Format-List | Out-File dist\SHA256.txt
 
       - name: Prepare release notes

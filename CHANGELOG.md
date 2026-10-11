@@ -31,8 +31,13 @@
 
 - Полностью обновлён `README.md`.
 - Добавлен `CHANGELOG.md`.
-- GitHub Actions теперь запускает тесты перед release-сборкой.
-- В artifact добавлены `README.md` и `CHANGELOG.md`.
+- GitHub Actions запускает тесты перед release-сборкой.
+- В CI artifact добавлены `README.md` и `CHANGELOG.md`.
+- Настроена автоматическая публикация GitHub Releases по тегам `vX.Y.Z`.
+- Перед релизом версия тега сверяется с `Cargo.toml`.
+- Обычные push в `main` создают только CI artifact и не публикуют официальный Release.
+- В официальный Release автоматически прикладываются `JPatch2.exe`, `SHA256.txt`, `README.md` и `CHANGELOG.md`.
+- Описание GitHub Release автоматически формируется из раздела соответствующей версии в `CHANGELOG.md`.
 
 ## 2.0.1 — 2026-10-11
 

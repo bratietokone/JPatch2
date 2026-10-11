@@ -1,5 +1,8 @@
 name: Build JPatch2 Windows
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
   push:
@@ -20,6 +23,20 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      - name: Validate tag version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $tagVersion = $tag.TrimStart('v')
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) { throw "Не удалось определить version из Cargo.toml" }
+          $cargoVersion = $match.Matches[0].Groups[1].Value
+          if ($tagVersion -ne $cargoVersion) {
+            throw "Тег $tag не совпадает с версией Cargo.toml ($cargoVersion)"
+          }
+          Write-Host "Tag version validated: $cargoVersion"
+
       - name: Run tests
         shell: pwsh
         run: cargo test --release --target x86_64-pc-windows-msvc
@@ -37,8 +54,41 @@ jobs:
           Copy-Item CHANGELOG.md dist\CHANGELOG.md
           Get-FileHash dist\JPatch2.exe -Algorithm SHA256 | Format-List | Out-File dist\SHA256.txt
 
+      - name: Prepare release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $content = Get-Content CHANGELOG.md -Raw
+          $escaped = [regex]::Escape($version)
+          $match = [regex]::Match($content, "(?ms)^##\s+$escaped\s+—.*?(?=^##\s+|\z)")
+          if (-not $match.Success) {
+            throw "В CHANGELOG.md не найден раздел для версии $version"
+          }
+          Set-Content -Path dist\RELEASE_NOTES.md -Value $match.Value.Trim() -Encoding UTF8
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: JPatch2-Windows-x64
           path: dist\*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart('v')
+          $assets = @(
+            "dist\JPatch2.exe#JPatch2.exe",
+            "dist\SHA256.txt#SHA256.txt",
+            "dist\README.md#README.md",
+            "dist\CHANGELOG.md#CHANGELOG.md"
+          )
+
+          gh release create $tag @assets `
+            --verify-tag `
+            --title "JPatch2 $version" `
+            --notes-file dist\RELEASE_NOTES.md

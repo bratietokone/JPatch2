@@ -9,7 +9,7 @@ use std::sync::Arc;
 use winapi::shared::minwindef::{DWORD, LPVOID};
 use winapi::um::processthreadsapi::{GetCurrentProcessId, ProcessIdToSessionId};
 use winapi::um::winbase::CREATE_NO_WINDOW;
-use winapi::um::winnt::VS_FIXEDFILEINFO;
+use winapi::um::verrsrc::VS_FIXEDFILEINFO;
 use winapi::um::winver::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 
 fn wide(s: &OsStr) -> Vec<u16> { s.encode_wide().chain(std::iter::once(0)).collect() }

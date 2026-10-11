@@ -5,7 +5,7 @@ fn main() {
 
     let manifest = r#"
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="2.1.1.0" processorArchitecture="*" name="Jupiter.JPatch2" type="win32"/>
+  <assemblyIdentity version="2.1.2.0" processorArchitecture="*" name="Jupiter.JPatch2" type="win32"/>
   <description>JPatch2</description>
   <dependency>
     <dependentAssembly>
@@ -39,8 +39,8 @@ fn main() {
     res.set("FileDescription", "JPatch2");
     res.set("ProductName", "JPatch2");
     res.set("CompanyName", "Jupiter");
-    res.set("FileVersion", "2.1.1.0");
-    res.set("ProductVersion", "2.1.1.0");
+    res.set("FileVersion", "2.1.2.0");
+    res.set("ProductVersion", "2.1.2.0");
     res.set("OriginalFilename", "JPatch2.exe");
     res.compile().expect("failed to compile Windows resources");
 }

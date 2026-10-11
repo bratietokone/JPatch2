@@ -3,6 +3,7 @@
 #[cfg(not(windows))]
 compile_error!("JPatch2 собирается только для Windows");
 
+#[path = "gui_v2.rs"]
 mod gui;
 mod ini;
 mod logging;

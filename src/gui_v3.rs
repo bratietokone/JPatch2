@@ -142,7 +142,7 @@ fn layout_for_size(client_w: i32, client_h: i32, dpi: u32) -> Layout {
     let sc = |v| scale_for_dpi(v, dpi);
     let margin = sc(20);
     let gap = sc(16);
-    let action_w = sc(300);
+    let action_w = sc(350);
     let top_h = sc(188);
     let info_h = sc(184);
     let action_x = client_w - margin - action_w;
@@ -753,7 +753,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
         }
         WM_GETMINMAXINFO => {
             let mmi = &mut *(lparam as *mut MINMAXINFO);
-            let (mw, mh) = outer_size_for_client(s(840), s(600));
+            let (mw, mh) = outer_size_for_client(s(880), s(600));
             mmi.ptMinTrackSize.x = mw;
             mmi.ptMinTrackSize.y = mh;
             0
@@ -1042,7 +1042,7 @@ mod tests {
     #[test]
     fn minimum_layout_does_not_overlap() {
         for dpi in [96u32, 120u32, 144u32] {
-            let width = scale_for_dpi(840, dpi);
+            let width = scale_for_dpi(880, dpi);
             let height = scale_for_dpi(600, dpi);
             let layout = layout_for_size(width, height, dpi);
             assert!(layout.top_left.right() < layout.action_card.x);

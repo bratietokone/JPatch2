@@ -11,7 +11,8 @@ use winapi::shared::minwindef::{DWORD, HINSTANCE, LPARAM, LRESULT, UINT, WPARAM}
 use winapi::shared::windef::{HBRUSH, HFONT, HMENU, HWND};
 use winapi::um::commdlg::{GetOpenFileNameW, OPENFILENAMEW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST};
 use winapi::um::libloaderapi::GetModuleHandleW;
-use winapi::um::shlobj::{BROWSEINFOW, BIF_RETURNONLYFSDIRS, SHBrowseForFolderW, SHGetPathFromIDListW};
+use winapi::um::shlobj::SHGetPathFromIDListW;
+use winapi::um::shlobj_core::{BROWSEINFOW, BIF_RETURNONLYFSDIRS, SHBrowseForFolderW};
 use winapi::um::winuser::*;
 use winapi::um::wingdi::{GetStockObject, DEFAULT_GUI_FONT};
 
@@ -99,14 +100,14 @@ fn post_log(hwnd: HWND, line: String) {
 
 unsafe fn append_log(line: &[u16]) {
     let end = GetWindowTextLengthW(LOG_EDIT);
-    SendMessageW(LOG_EDIT, EM_SETSEL, end as WPARAM, end as LPARAM);
-    SendMessageW(LOG_EDIT, EM_REPLACESEL, 0, line.as_ptr() as LPARAM);
+    SendMessageW(LOG_EDIT, EM_SETSEL as UINT, end as WPARAM, end as LPARAM);
+    SendMessageW(LOG_EDIT, EM_REPLACESEL as UINT, 0, line.as_ptr() as LPARAM);
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_CREATE => {
-            GUI_FONT = GetStockObject(DEFAULT_GUI_FONT) as HFONT;
+            GUI_FONT = GetStockObject(DEFAULT_GUI_FONT as i32) as HFONT;
             make_control("STATIC", "Директория Jupiter", WS_CHILD | WS_VISIBLE, 20, 18, 180, 20, hwnd, 0);
             TARGET_EDIT = make_control("EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 20, 40, 610, 25, hwnd, ID_TARGET);
             make_control("BUTTON", "...", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 640, 40, 45, 25, hwnd, ID_TARGET_BROWSE);

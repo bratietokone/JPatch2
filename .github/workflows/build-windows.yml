@@ -82,13 +82,22 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $version = $tag.TrimStart('v')
           $assets = @(
-            "dist\JPatch2.exe#JPatch2.exe",
-            "dist\SHA256.txt#SHA256.txt",
-            "dist\README.md#README.md",
-            "dist\CHANGELOG.md#CHANGELOG.md"
+            "dist\JPatch2.exe",
+            "dist\SHA256.txt",
+            "dist\README.md",
+            "dist\CHANGELOG.md"
           )
 
-          gh release create $tag @assets `
-            --verify-tag `
-            --title "JPatch2 $version" `
-            --notes-file dist\RELEASE_NOTES.md
+          gh release view $tag --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить файлы GitHub Release $tag" }
+            gh release edit $tag --title "JPatch2 $version" --notes-file dist\RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить GitHub Release $tag" }
+          } else {
+            gh release create $tag @assets `
+              --verify-tag `
+              --title "JPatch2 $version" `
+              --notes-file dist\RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось создать GitHub Release $tag" }
+          }

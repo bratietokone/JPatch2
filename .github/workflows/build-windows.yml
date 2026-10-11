@@ -24,7 +24,7 @@ jobs:
           targets: x86_64-pc-windows-msvc
 
       - name: Validate release version
-        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v'))
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Refresh release v')))
         shell: pwsh
         env:
           RELEASE_MESSAGE: ${{ github.event.head_commit.message }}
@@ -36,7 +36,13 @@ jobs:
             $requestedTag = "${{ github.ref_name }}"
           } else {
             $firstLine = ($env:RELEASE_MESSAGE -split "`r?`n")[0].Trim()
-            $requestedTag = $firstLine.Substring('Release '.Length)
+            if ($firstLine.StartsWith('Release v')) {
+              $requestedTag = $firstLine.Substring('Release '.Length)
+            } elseif ($firstLine.StartsWith('Refresh release v')) {
+              $requestedTag = $firstLine.Substring('Refresh release '.Length)
+            } else {
+              throw "Не удалось определить релизный тег из commit message"
+            }
           }
           if ($requestedTag -ne "v$cargoVersion") {
             throw "Запрошенный тег $requestedTag не совпадает с версией Cargo.toml ($cargoVersion)"
@@ -61,19 +67,77 @@ jobs:
           Get-FileHash dist\JPatch2.exe -Algorithm SHA256 | Format-List | Out-File dist\SHA256.txt
 
       - name: Prepare release notes
-        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v'))
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Refresh release v')))
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
           if (-not $match) { throw "Не удалось определить version из Cargo.toml" }
           $version = $match.Matches[0].Groups[1].Value
+          $tag = "v$version"
+
+          $releaseJson = gh api "repos/${{ github.repository }}/releases?per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось получить список GitHub Releases" }
+          $releases = $releaseJson | ConvertFrom-Json
+          $stable = @($releases | Where-Object { -not $_.draft -and -not $_.prerelease -and $_.published_at })
+          $currentRelease = $stable | Where-Object { $_.tag_name -eq $tag } | Select-Object -First 1
+
+          if ($currentRelease) {
+            $currentPublished = [DateTimeOffset]::Parse($currentRelease.published_at)
+            $previousRelease = $stable |
+              Where-Object { $_.tag_name -ne $tag -and [DateTimeOffset]::Parse($_.published_at) -lt $currentPublished } |
+              Sort-Object { [DateTimeOffset]::Parse($_.published_at) } -Descending |
+              Select-Object -First 1
+          } else {
+            $previousRelease = $stable |
+              Sort-Object { [DateTimeOffset]::Parse($_.published_at) } -Descending |
+              Select-Object -First 1
+          }
+
+          $previousVersion = $null
+          if ($previousRelease) {
+            $previousVersion = $previousRelease.tag_name.TrimStart('v')
+            Write-Host "Previous published release: $($previousRelease.tag_name)"
+          } else {
+            Write-Host "Previous published release not found"
+          }
+
           $content = Get-Content CHANGELOG.md -Raw
-          $escaped = [regex]::Escape($version)
-          $entry = [regex]::Match($content, "(?ms)^##\s+$escaped\b.*?(?=^##\s+|\z)")
-          if (-not $entry.Success) {
+          $sections = [regex]::Matches($content, '(?ms)^##\s+([0-9]+\.[0-9]+\.[0-9]+)\b.*?(?=^##\s+|\z)')
+          $collecting = $false
+          $currentFound = $false
+          $previousFound = -not [bool]$previousVersion
+          $selected = New-Object System.Collections.Generic.List[string]
+
+          foreach ($section in $sections) {
+            $sectionVersion = $section.Groups[1].Value
+            if (-not $collecting) {
+              if ($sectionVersion -ne $version) { continue }
+              $collecting = $true
+              $currentFound = $true
+            }
+            if ($previousVersion -and $sectionVersion -eq $previousVersion) {
+              $previousFound = $true
+              break
+            }
+            $selected.Add($section.Value.Trim())
+          }
+
+          if (-not $currentFound) {
             throw "В CHANGELOG.md не найден раздел для версии $version"
           }
-          Set-Content -Path dist\RELEASE_NOTES.md -Value $entry.Value.Trim() -Encoding UTF8
+          if ($previousVersion -and -not $previousFound) {
+            throw "В CHANGELOG.md не найден предыдущий опубликованный релиз $previousVersion"
+          }
+
+          if ($previousRelease) {
+            $header = "Изменения после $($previousRelease.tag_name)"
+          } else {
+            $header = "Изменения релиза"
+          }
+          $notes = "# JPatch2 $version`r`n`r`n$header`r`n`r`n" + ($selected -join "`r`n`r`n")
+          Set-Content -Path dist\RELEASE_NOTES.md -Value $notes -Encoding UTF8
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -90,19 +154,23 @@ jobs:
           $version = $match.Matches[0].Groups[1].Value
           $tag = "v$version"
           git fetch --tags --force
-          git rev-parse $tag 2>$null | Out-Null
+          $existing = git rev-parse $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            throw "Тег $tag уже существует"
+            if ($existing.Trim() -ne "${{ github.sha }}") {
+              throw "Тег $tag уже существует и указывает на другой commit ($existing)"
+            }
+            Write-Host "Tag $tag already points to current commit"
+          } else {
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag $tag "${{ github.sha }}"
+            git push origin $tag
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось создать тег $tag" }
+            Write-Host "Created tag $tag"
           }
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag $tag "${{ github.sha }}"
-          git push origin $tag
-          if ($LASTEXITCODE -ne 0) { throw "Не удалось создать тег $tag" }
-          Write-Host "Created tag $tag"
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v'))
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -131,3 +199,22 @@ jobs:
               --notes-file dist\RELEASE_NOTES.md
             if ($LASTEXITCODE -ne 0) { throw "Не удалось создать GitHub Release $tag" }
           }
+
+      - name: Refresh existing GitHub Release notes and docs
+        if: github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Refresh release v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) { throw "Не удалось определить version из Cargo.toml" }
+          $version = $match.Matches[0].Groups[1].Value
+          $tag = "v$version"
+
+          gh release view $tag --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "GitHub Release $tag не существует" }
+
+          gh release upload $tag dist\README.md dist\CHANGELOG.md --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить README/CHANGELOG в GitHub Release $tag" }
+          gh release edit $tag --title "JPatch2 $version" --notes-file dist\RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить описание GitHub Release $tag" }

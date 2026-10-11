@@ -1,6 +1,7 @@
 use crate::logging::{LogSink, Logger};
 use crate::updater::{self, InstallOptions};
-use std::ffi::{c_void, OsStr};
+use std::ffi::OsStr;
+use winapi::ctypes::c_void;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;

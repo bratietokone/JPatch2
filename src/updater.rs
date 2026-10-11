@@ -13,6 +13,21 @@ pub struct InstallOptions {
     pub force: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct TargetInfo {
+    pub target: PathBuf,
+    pub domino_version: String,
+    pub last_update: Option<NaiveDateTime>,
+    pub last_update_error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PatchInfo {
+    pub file_name: String,
+    pub patch_datetime: NaiveDateTime,
+    pub size: u64,
+}
+
 fn has_jupiter_structure(path: &Path) -> bool {
     ["BIN", "PROJECT", "config"].iter().all(|dir| path.join(dir).is_dir())
         && path.join("BIN").join("domino8.exe").is_file()
@@ -28,36 +43,60 @@ pub fn resolve_target(selected: &Path) -> Result<PathBuf, String> {
         return Ok(nested);
     }
 
-    Err(format!(
-        "Не найдена рабочая директория JUPITER. Выберите каталог установки (например C:\\JP), внутри которого находится папка JUPITER. Проверено: {} и {}",
-        selected.display(),
-        nested.display()
-    ))
+    Err("не найдена рабочая директория JUPITER. Выберите каталог установки (например C:\\JP), внутри которого находится папка JUPITER".to_string())
 }
 
 pub fn parse_patch_datetime(path: &Path) -> Result<NaiveDateTime, String> {
     let name = path.file_name().and_then(|x| x.to_str())
-        .ok_or_else(|| "Имя архива обновления не является корректной Unicode-строкой".to_string())?;
+        .ok_or_else(|| "имя архива обновления не является корректной Unicode-строкой".to_string())?;
     let upper = name.to_uppercase();
     let marker = "JUPITER ";
-    let pos = upper.find(marker).ok_or_else(|| "Имя патча должно содержать 'JUPITER YYYY-MM-DD HH-MM'".to_string())?;
+    let pos = upper.find(marker).ok_or_else(|| "имя патча должно содержать 'JUPITER YYYY-MM-DD HH-MM'".to_string())?;
     let start = pos + marker.len();
     let end = start + 16;
-    if end > name.len() { return Err("Имя патча должно содержать дату: JUPITER YYYY-MM-DD HH-MM".to_string()); }
+    if end > name.len() {
+        return Err("имя патча должно содержать дату: JUPITER YYYY-MM-DD HH-MM".to_string());
+    }
     NaiveDateTime::parse_from_str(&name[start..end], "%Y-%m-%d %H-%M")
-        .map_err(|_| "Не удалось определить дату патча из имени JUPITER YYYY-MM-DD HH-MM".to_string())
+        .map_err(|_| "не удалось определить дату патча из имени JUPITER YYYY-MM-DD HH-MM".to_string())
+}
+
+pub fn inspect_target_info(selected: &Path) -> Result<TargetInfo, String> {
+    let target = resolve_target(selected)?;
+    let domino = target.join("BIN").join("domino8.exe");
+    let domino_version = windows_util::file_version(&domino).unwrap_or_else(|_| "не определена".to_string());
+    let run_ini = target.join("BIN").join("run.ini");
+    let (last_update, last_update_error) = match ini::read_last_update(&run_ini) {
+        LastUpdate::Valid(v) => (Some(v), None),
+        LastUpdate::Missing(e) => (None, Some(e)),
+    };
+    Ok(TargetInfo { target, domino_version, last_update, last_update_error })
 }
 
 pub fn inspect_target(selected: &Path) -> Result<String, String> {
-    let target = resolve_target(selected)?;
-    let domino = target.join("BIN").join("domino8.exe");
-    let ver = windows_util::file_version(&domino).unwrap_or_else(|_| "не определена".to_string());
-    let run_ini = target.join("BIN").join("run.ini");
-    let lu = match ini::read_last_update(&run_ini) {
-        LastUpdate::Valid(v) => v.format("%d.%m.%Y %H:%M:%S").to_string(),
-        LastUpdate::Missing(e) => format!("не определен ({})", e),
+    let info = inspect_target_info(selected)?;
+    let lu = match info.last_update {
+        Some(v) => v.format("%d.%m.%Y %H:%M:%S").to_string(),
+        None => format!("не определен ({})", info.last_update_error.unwrap_or_else(|| "неизвестная причина".into())),
     };
-    Ok(format!("JUPITER: {} | Domino8: {} | LAST_UPDATE: {}", target.display(), ver, lu))
+    Ok(format!(
+        "JUPITER: {} | Domino8: {} | LAST_UPDATE: {}",
+        info.target.display(), info.domino_version, lu
+    ))
+}
+
+pub fn inspect_patch_info(path: &Path) -> Result<PatchInfo, String> {
+    if !path.is_file() {
+        return Err(format!("файл не найден: {}", path.display()));
+    }
+    let patch_datetime = parse_patch_datetime(path)?;
+    let file_name = path.file_name().and_then(|v| v.to_str())
+        .ok_or_else(|| "имя файла не является корректной Unicode-строкой".to_string())?
+        .to_string();
+    let size = std::fs::metadata(path)
+        .map_err(|e| format!("не удалось прочитать размер файла: {}", e))?
+        .len();
+    Ok(PatchInfo { file_name, patch_datetime, size })
 }
 
 fn validate_target_structure(target: &Path, logger: &Arc<Logger>) -> Result<(), String> {
@@ -114,8 +153,11 @@ pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), Stri
     if let Some(installed) = installed {
         if patch_dt <= installed {
             if !opt.force {
-                return Err(format!("Патч {} не новее LAST_UPDATE {}. Для принудительной установки используйте --force",
-                    patch_dt.format("%d/%m/%Y %H:%M:%S"), installed.format("%d/%m/%Y %H:%M:%S")));
+                return Err(format!(
+                    "Патч {} не новее LAST_UPDATE {}. Для принудительной установки используйте --force",
+                    patch_dt.format("%d/%m/%Y %H:%M:%S"),
+                    installed.format("%d/%m/%Y %H:%M:%S")
+                ));
             }
             logger.warn("Выбранный патч не новее установленного; --force разрешает продолжить");
         }
@@ -138,7 +180,9 @@ pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), Stri
         logger.info("Обновление LAST_UPDATE");
         ini::write_last_update(&run_ini, patch_dt)?;
         match ini::read_last_update(&run_ini) {
-            LastUpdate::Valid(v) if v == patch_dt => logger.info(format!("LAST_UPDATE = {}", v.format("%d/%m/%Y %H:%M:%S"))),
+            LastUpdate::Valid(v) if v == patch_dt => {
+                logger.info(format!("LAST_UPDATE = {}", v.format("%d/%m/%Y %H:%M:%S")))
+            }
             _ => return Err("Не удалось подтвердить новое значение LAST_UPDATE".to_string()),
         }
     } else {

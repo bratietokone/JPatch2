@@ -20,6 +20,10 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      - name: Run tests
+        shell: pwsh
+        run: cargo test --release --target x86_64-pc-windows-msvc
+
       - name: Build release
         shell: pwsh
         run: cargo build --release --target x86_64-pc-windows-msvc
@@ -29,6 +33,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target\x86_64-pc-windows-msvc\release\JPatch2.exe dist\JPatch2.exe
+          Copy-Item README.md dist\README.md
+          Copy-Item CHANGELOG.md dist\CHANGELOG.md
           Get-FileHash dist\JPatch2.exe -Algorithm SHA256 | Format-List | Out-File dist\SHA256.txt
 
       - name: Upload artifact

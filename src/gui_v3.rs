@@ -102,8 +102,8 @@ static mut UPDATING: bool = false;
 static mut TARGET_STATE_KIND: i32 = 0;
 static mut PATCH_STATE_KIND: i32 = 0;
 static mut ACTION_STATE_KIND: i32 = 0;
-static mut INSTALL_RESULT_KIND: i32 = 0; // 0 normal, 1 working, 2 success, 3 error
-static mut DIALOG_KIND: i32 = 0; // 1 success, 2 error, 3 warning/info
+static mut INSTALL_RESULT_KIND: i32 = 0;
+static mut DIALOG_KIND: i32 = 0;
 static mut DIALOG_CLASS_REGISTERED: bool = false;
 
 #[derive(Copy, Clone, Debug)]
@@ -688,7 +688,7 @@ unsafe extern "system" fn dialog_wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, 
         }
         WM_COMMAND => {
             match (wparam & 0xffff) as usize {
-                ID_DIALOG_OK => DestroyWindow(hwnd),
+                ID_DIALOG_OK => { DestroyWindow(hwnd); }
                 ID_DIALOG_LOG => {
                     if let Ok(exe) = std::env::current_exe() {
                         if let Some(dir) = exe.parent() {

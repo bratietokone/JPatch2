@@ -142,6 +142,36 @@ cargo build --release --target x86_64-pc-windows-msvc
 4. вычисление SHA-256;
 5. публикацию artifact `JPatch2-Windows-x64` с `JPatch2.exe`, `SHA256.txt`, `README.md` и `CHANGELOG.md`.
 
+Обычный push в `main` **не создаёт официальный Release** — он только проверяет проект и публикует CI artifact.
+
+## GitHub Releases
+
+Официальный GitHub Release создаётся автоматически только при push тега вида `vX.Y.Z`.
+
+Перед публикацией workflow обязательно:
+
+1. проверяет, что версия тега совпадает с `version` в `Cargo.toml`;
+2. запускает все тесты;
+3. собирает Windows x64 release;
+4. формирует `SHA256.txt`;
+5. берёт описание текущей версии из `CHANGELOG.md`;
+6. создаёт GitHub Release и прикладывает:
+   - `JPatch2.exe`;
+   - `SHA256.txt`;
+   - `README.md`;
+   - `CHANGELOG.md`.
+
+Для выпуска версии после того, как код и `CHANGELOG.md` готовы:
+
+```powershell
+git checkout main
+git pull
+git tag v2.1.0
+git push origin v2.1.0
+```
+
+После push тега GitHub Actions сам создаст Release `JPatch2 2.1.0`. Повторный запуск workflow для уже существующего тега обновит файлы и описание релиза, а не создаст дубликат.
+
 ## История изменений
 
 См. [CHANGELOG.md](CHANGELOG.md).

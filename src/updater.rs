@@ -13,6 +13,28 @@ pub struct InstallOptions {
     pub force: bool,
 }
 
+fn has_jupiter_structure(path: &Path) -> bool {
+    ["BIN", "PROJECT", "config"].iter().all(|dir| path.join(dir).is_dir())
+        && path.join("BIN").join("domino8.exe").is_file()
+}
+
+pub fn resolve_target(selected: &Path) -> Result<PathBuf, String> {
+    if has_jupiter_structure(selected) {
+        return Ok(selected.to_path_buf());
+    }
+
+    let nested = selected.join("JUPITER");
+    if has_jupiter_structure(&nested) {
+        return Ok(nested);
+    }
+
+    Err(format!(
+        "Не найдена рабочая директория JUPITER. Выберите каталог установки (например C:\\JP), внутри которого находится папка JUPITER. Проверено: {} и {}",
+        selected.display(),
+        nested.display()
+    ))
+}
+
 pub fn parse_patch_datetime(path: &Path) -> Result<NaiveDateTime, String> {
     let name = path.file_name().and_then(|x| x.to_str())
         .ok_or_else(|| "Имя архива обновления не является корректной Unicode-строкой".to_string())?;
@@ -26,23 +48,20 @@ pub fn parse_patch_datetime(path: &Path) -> Result<NaiveDateTime, String> {
         .map_err(|_| "Не удалось определить дату патча из имени JUPITER YYYY-MM-DD HH-MM".to_string())
 }
 
-pub fn inspect_target(target: &Path) -> Result<String, String> {
-    for dir in ["BIN", "PROJECT", "config"] {
-        if !target.join(dir).is_dir() { return Err(format!("Не найден каталог {}", dir)); }
-    }
+pub fn inspect_target(selected: &Path) -> Result<String, String> {
+    let target = resolve_target(selected)?;
     let domino = target.join("BIN").join("domino8.exe");
-    if !domino.is_file() { return Err("Не найден BIN\\domino8.exe".to_string()); }
     let ver = windows_util::file_version(&domino).unwrap_or_else(|_| "не определена".to_string());
     let run_ini = target.join("BIN").join("run.ini");
     let lu = match ini::read_last_update(&run_ini) {
         LastUpdate::Valid(v) => v.format("%d.%m.%Y %H:%M:%S").to_string(),
         LastUpdate::Missing(e) => format!("не определен ({})", e),
     };
-    Ok(format!("Jupiter найден | Domino8: {} | LAST_UPDATE: {}", ver, lu))
+    Ok(format!("JUPITER: {} | Domino8: {} | LAST_UPDATE: {}", target.display(), ver, lu))
 }
 
 fn validate_target_structure(target: &Path, logger: &Arc<Logger>) -> Result<(), String> {
-    logger.info(format!("Директория Jupiter: {}", target.display()));
+    logger.info(format!("Рабочая директория JUPITER: {}", target.display()));
     for dir in ["BIN", "PROJECT", "config"] {
         let p = target.join(dir);
         if !p.is_dir() { return Err(format!("Не найден обязательный каталог {}", p.display())); }
@@ -59,11 +78,17 @@ fn validate_target_structure(target: &Path, logger: &Arc<Logger>) -> Result<(), 
 }
 
 pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), String> {
-    logger.info("JPatch2 2.0.0: начало обновления");
+    logger.info(format!("JPatch2 {}: начало обновления", env!("CARGO_PKG_VERSION")));
     logger.info(format!("Режим force: {}", if opt.force { "ON" } else { "OFF" }));
-    validate_target_structure(&opt.target, logger)?;
+    logger.info(format!("Выбранная директория: {}", opt.target.display()));
 
-    let run_ini = opt.target.join("BIN").join("run.ini");
+    let target = resolve_target(&opt.target)?;
+    if target != opt.target {
+        logger.info(format!("Автоматически найдена директория JUPITER: {}", target.display()));
+    }
+    validate_target_structure(&target, logger)?;
+
+    let run_ini = target.join("BIN").join("run.ini");
     logger.info("Чтение BIN\\run.ini / [common] LAST_UPDATE");
     let last = ini::read_last_update(&run_ini);
     let (installed, can_write_last_update) = match &last {
@@ -98,16 +123,16 @@ pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), Stri
 
     windows_util::disconnect_other_rdp_sessions(logger);
     windows_util::stop_jupiter_processes(logger)?;
-    zip_util::check_rw_access(&opt.target, logger)?;
+    zip_util::check_rw_access(&target, logger)?;
 
-    let backup = zip_util::backup_path(&opt.target);
-    zip_util::create_backup(&opt.target, &backup, logger)?;
+    let backup = zip_util::backup_path(&target);
+    zip_util::create_backup(&target, &backup, logger)?;
     if let Err(e) = zip_util::verify_backup(&backup, logger) {
         logger.error(format!("Резервная копия не прошла проверку: {}", e));
         return Err("Обновление отменено: резервная копия не прошла обязательную проверку".to_string());
     }
 
-    zip_util::extract_patch(&opt.patch, &opt.target, logger)?;
+    zip_util::extract_patch(&opt.patch, &target, logger)?;
 
     if can_write_last_update {
         logger.info("Обновление LAST_UPDATE");

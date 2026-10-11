@@ -39,7 +39,7 @@ fn attach_parent_console() {
 }
 
 fn print_help() {
-    println!("JPatch2 2.0.0\n\nИспользование:\n  JPatch2.exe --target <JUPITER> --patch <archive.zip> [--force]\n\nБез параметров запускается GUI.\n\n--force разрешает установку при отсутствующем/некорректном LAST_UPDATE и при установке не более нового патча.\nОбязательная проверка backup при --force НЕ отключается.");
+    println!("JPatch2 {}\n\nИспользование:\n  JPatch2.exe --target <root> --patch <archive.zip> [--force]\n\n--target: каталог установки, внутри которого находится JUPITER (например C:\\JP). Также можно указать сам каталог JUPITER.\nБез параметров запускается GUI.\n\n--force разрешает установку при отсутствующем/некорректном LAST_UPDATE и при установке не более нового патча.\nОбязательная проверка backup при --force НЕ отключается.", env!("CARGO_PKG_VERSION"));
 }
 
 fn parse_cli(args: &[String]) -> Result<InstallOptions, String> {
@@ -85,7 +85,7 @@ fn main() {
     let exe_dir = exe.parent().unwrap_or_else(|| std::path::Path::new("."));
     let logger = Logger::new(exe_dir, Some(sink));
     if let Some(warn) = logger.init_warning() { logger.warn(warn); }
-    logger.info("JPatch2 2.0.0 запущен");
+    logger.info(format!("JPatch2 {} запущен", env!("CARGO_PKG_VERSION")));
     logger.info("Режим: CLI");
     logger.info(format!("Лог: {}", logger.path().display()));
 

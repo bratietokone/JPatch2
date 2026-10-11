@@ -9,8 +9,24 @@ use std::sync::Arc;
 use winapi::shared::minwindef::{DWORD, LPVOID};
 use winapi::um::processthreadsapi::{GetCurrentProcessId, ProcessIdToSessionId};
 use winapi::um::winbase::CREATE_NO_WINDOW;
-use winapi::um::verrsrc::VS_FIXEDFILEINFO;
 use winapi::um::winver::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+
+#[repr(C)]
+struct VsFixedFileInfo {
+    dwSignature: DWORD,
+    dwStrucVersion: DWORD,
+    dwFileVersionMS: DWORD,
+    dwFileVersionLS: DWORD,
+    dwProductVersionMS: DWORD,
+    dwProductVersionLS: DWORD,
+    dwFileFlagsMask: DWORD,
+    dwFileFlags: DWORD,
+    dwFileOS: DWORD,
+    dwFileType: DWORD,
+    dwFileSubtype: DWORD,
+    dwFileDateMS: DWORD,
+    dwFileDateLS: DWORD,
+}
 
 fn wide(s: &OsStr) -> Vec<u16> { s.encode_wide().chain(std::iter::once(0)).collect() }
 fn hidden(program: &str) -> Command {
@@ -32,10 +48,10 @@ pub fn file_version(path: &Path) -> Result<String, String> {
     let mut ptr: LPVOID = null_mut();
     let mut len: u32 = 0;
     let ok = unsafe { VerQueryValueW(data.as_ptr() as *const _, root.as_ptr(), &mut ptr, &mut len) };
-    if ok == 0 || ptr.is_null() || len < std::mem::size_of::<VS_FIXEDFILEINFO>() as u32 {
+    if ok == 0 || ptr.is_null() || len < std::mem::size_of::<VsFixedFileInfo>() as u32 {
         return Err(format!("В {} отсутствует VS_FIXEDFILEINFO", path.display()));
     }
-    let v = unsafe { &*(ptr as *const VS_FIXEDFILEINFO) };
+    let v = unsafe { &*(ptr as *const VsFixedFileInfo) };
     Ok(format!("{}.{}.{}.{}",
         v.dwFileVersionMS >> 16, v.dwFileVersionMS & 0xffff,
         v.dwFileVersionLS >> 16, v.dwFileVersionLS & 0xffff))

@@ -344,7 +344,7 @@ unsafe fn refresh_action_state() {
     if TARGET_VALID && PATCH_VALID {
         if !TARGET_LAST_UPDATE_VALID && !force_checked() {
             ACTION_STATE_KIND = 3;
-            set_text(ACTION_STATUS, "LAST_UPDATE не определён.\r\nВключите --force для установки.");
+            set_text(ACTION_STATUS, "Установленный патч не определён.\r\nВключите принудительную установку.");
         } else {
             ACTION_STATE_KIND = 1;
             set_text(ACTION_STATUS, "Готово к установке");
@@ -503,8 +503,8 @@ unsafe fn layout_controls(hwnd: HWND) {
     let cli_x = help_x - s(8) - cli_w;
     let force_x = action.x + s(18);
     move_window(FORCE_CHECK, RectI { x: force_x, y: action.y + s(82), w: (cli_x - s(8) - force_x).max(s(170)), h: s(27) });
-    move_window(CLI_HELP, RectI { x: cli_x, y: action.y + s(80), w: cli_w, h: s(27) });
-    move_window(FORCE_HELP, RectI { x: help_x, y: action.y + s(80), w: help_w, h: s(27) });
+    move_window(FORCE_HELP, RectI { x: cli_x, y: action.y + s(80), w: help_w, h: s(27) });
+    move_window(CLI_HELP, RectI { x: help_x - s(16), y: action.y + s(80), w: cli_w, h: s(27) });
     move_window(ACTION_STATUS, RectI { x: action.x + s(18), y: action.y + s(120), w: action.w - s(36), h: s(54) });
 
     move_window(INFO_TITLE, RectI { x: info.x + s(20), y: info.y + s(13), w: s(180), h: s(25) });
@@ -876,7 +876,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
                     show_app_dialog(
                         hwnd,
                         "Принудительная установка",
-                        "--force разрешает продолжить установку, если LAST_UPDATE отсутствует или некорректен, а также если выбранный патч не новее установленного.\n\nЕсли run.ini или LAST_UPDATE отсутствует/некорректен, JPatch2 не создаёт и не изменяет run.ini после установки.\n\nРезервная копия и её обязательная проверка при --force не отключаются.",
+                        "Принудительная установка разрешает продолжить, если установленный патч не определён: run.ini, секция [common] или LAST_UPDATE отсутствуют либо LAST_UPDATE невозможно разобрать. Также она разрешает установить патч, который не новее текущего.\n\nЕсли run.ini или LAST_UPDATE отсутствует или некорректен, JPatch2 не создаёт и не изменяет run.ini после установки.\n\nРезервная копия и её обязательная проверка при принудительной установке не отключаются.\n\nВ командной строке этому режиму соответствует параметр --force.",
                         3,
                         false,
                     );

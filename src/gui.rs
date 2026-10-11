@@ -380,7 +380,7 @@ unsafe fn set_working_state(working: bool) {
 
 unsafe fn draw_card(hdc: winapi::shared::windef::HDC, r: RectI, fill: COLORREF, border: COLORREF, radius: i32) {
     let brush = CreateSolidBrush(fill);
-    let pen = CreatePen(PS_SOLID, 1, border);
+    let pen = CreatePen(PS_SOLID as i32, 1, border);
     let old_brush = SelectObject(hdc, brush as HGDIOBJ);
     let old_pen = SelectObject(hdc, pen as HGDIOBJ);
     RoundRect(hdc, r.x, r.y, r.right(), r.bottom(), radius, radius);
@@ -390,7 +390,7 @@ unsafe fn draw_card(hdc: winapi::shared::windef::HDC, r: RectI, fill: COLORREF, 
     DeleteObject(pen as HGDIOBJ);
 }
 unsafe fn draw_divider(hdc: winapi::shared::windef::HDC, x: i32, y1: i32, y2: i32) {
-    let pen = CreatePen(PS_SOLID, 1, rgb(226, 232, 240));
+    let pen = CreatePen(PS_SOLID as i32, 1, rgb(226, 232, 240));
     let old = SelectObject(hdc, pen as HGDIOBJ);
     MoveToEx(hdc, x, y1, null_mut());
     LineTo(hdc, x, y2);
@@ -610,7 +610,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
                         MB_OK | MB_ICONINFORMATION,
                     );
                 }
-                ID_CLEAR_LOG => SetWindowTextW(LOG_EDIT, w("").as_ptr()),
+                ID_CLEAR_LOG => {
+                    SetWindowTextW(LOG_EDIT, w("").as_ptr());
+                }
                 ID_INSTALL => {
                     refresh_target();
                     refresh_patch();
@@ -701,15 +703,12 @@ pub fn run() -> Result<(), String> {
         let class = w("JPatch2MainWindow");
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(wndproc),
-            cbClsExtra: 0,
-            cbWndExtra: 0,
+            lpfnWndProc: Some(wndproc), cbClsExtra: 0, cbWndExtra: 0,
             hInstance: instance,
             hIcon: LoadIconW(instance, MAKEINTRESOURCEW(1)),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             hbrBackground: null_mut(),
-            lpszMenuName: null(),
-            lpszClassName: class.as_ptr(),
+            lpszMenuName: null(), lpszClassName: class.as_ptr(),
         };
         if RegisterClassW(&wc) == 0 { return Err("Не удалось зарегистрировать класс окна".to_string()); }
         let client_w = scale_for_dpi(980, CURRENT_DPI);
@@ -726,8 +725,8 @@ pub fn run() -> Result<(), String> {
         UpdateWindow(hwnd);
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+            TranslateMessage(&mut msg);
+            DispatchMessageW(&mut msg);
         }
         Ok(())
     }

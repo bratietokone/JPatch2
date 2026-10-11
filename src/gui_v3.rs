@@ -51,6 +51,7 @@ const ID_FORCE: usize = 1005;
 const ID_INSTALL: usize = 1006;
 const ID_FORCE_HELP: usize = 1007;
 const ID_CLEAR_LOG: usize = 1008;
+const ID_CLI_HELP: usize = 1009;
 const ID_DIALOG_OK: usize = 2001;
 const ID_DIALOG_LOG: usize = 2002;
 const WM_APP_LOG: UINT = WM_APP + 1;
@@ -64,6 +65,7 @@ static mut PATCH_EDIT: HWND = null_mut();
 static mut PATCH_BROWSE: HWND = null_mut();
 static mut FORCE_CHECK: HWND = null_mut();
 static mut FORCE_HELP: HWND = null_mut();
+static mut CLI_HELP: HWND = null_mut();
 static mut INSTALL_BUTTON: HWND = null_mut();
 static mut ACTION_STATUS: HWND = null_mut();
 static mut INFO_TITLE: HWND = null_mut();
@@ -140,8 +142,8 @@ fn layout_for_size(client_w: i32, client_h: i32, dpi: u32) -> Layout {
     let sc = |v| scale_for_dpi(v, dpi);
     let margin = sc(20);
     let gap = sc(16);
-    let action_w = sc(280);
-    let top_h = sc(174);
+    let action_w = sc(300);
+    let top_h = sc(188);
     let info_h = sc(184);
     let action_x = client_w - margin - action_w;
     let left_w = (action_x - gap - margin).max(sc(460));
@@ -174,6 +176,18 @@ unsafe fn outer_size_for_client_with_style(client_w: i32, client_h: i32, style: 
 }
 unsafe fn outer_size_for_client(client_w: i32, client_h: i32) -> (i32, i32) {
     outer_size_for_client_with_style(client_w, client_h, WS_OVERLAPPEDWINDOW, 0)
+}
+unsafe fn centered_work_area_position(width: i32, height: i32) -> (i32, i32) {
+    let mut work: RECT = zeroed();
+    if SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut RECT as *mut c_void, 0) != 0 {
+        let work_w = work.right - work.left;
+        let work_h = work.bottom - work.top;
+        (work.left + ((work_w - width) / 2).max(0), work.top + ((work_h - height) / 2).max(0))
+    } else {
+        let screen_w = GetSystemMetrics(SM_CXSCREEN);
+        let screen_h = GetSystemMetrics(SM_CYSCREEN);
+        (((screen_w - width) / 2).max(0), ((screen_h - height) / 2).max(0))
+    }
 }
 
 fn text(hwnd: HWND) -> String {
@@ -289,7 +303,7 @@ unsafe fn set_target_info(info: &TargetInfo) {
         }
         None => {
             TARGET_LAST_UPDATE_VALID = false;
-            set_text(TARGET_UPDATE_VALUE, "не определено — потребуется --force");
+            set_text(TARGET_UPDATE_VALUE, "не определён");
         }
     }
 }
@@ -330,7 +344,7 @@ unsafe fn refresh_action_state() {
     if TARGET_VALID && PATCH_VALID {
         if !TARGET_LAST_UPDATE_VALID && !force_checked() {
             ACTION_STATE_KIND = 3;
-            set_text(ACTION_STATUS, "LAST_UPDATE не определён — включите --force");
+            set_text(ACTION_STATUS, "LAST_UPDATE не определён.\r\nВключите --force для установки.");
         } else {
             ACTION_STATE_KIND = 1;
             set_text(ACTION_STATUS, "Готово к установке");
@@ -338,7 +352,7 @@ unsafe fn refresh_action_state() {
         EnableWindow(INSTALL_BUTTON, 1);
     } else {
         ACTION_STATE_KIND = 0;
-        set_text(ACTION_STATUS, "Выберите корректную установку Jupiter и ZIP-патч");
+        set_text(ACTION_STATUS, "Выберите установку Jupiter\r\nи ZIP-патч.");
         EnableWindow(INSTALL_BUTTON, 0);
     }
     redraw(ACTION_STATUS);
@@ -398,7 +412,7 @@ unsafe fn auto_detect_target() {
         }
         n if n > 1 => {
             ACTION_STATE_KIND = 3;
-            set_text(ACTION_STATUS, &format!("Найдено установок Jupiter: {} — выберите нужную вручную", n));
+            set_text(ACTION_STATUS, &format!("Найдено установок Jupiter: {}.\r\nВыберите нужную вручную.", n));
             EnableWindow(INSTALL_BUTTON, 0);
         }
         _ => {}
@@ -439,6 +453,7 @@ unsafe fn set_working_state(working: bool) {
     EnableWindow(PATCH_BROWSE, enabled);
     EnableWindow(FORCE_CHECK, enabled);
     EnableWindow(FORCE_HELP, enabled);
+    EnableWindow(CLI_HELP, enabled);
     EnableWindow(CLEAR_LOG_BUTTON, enabled);
     set_text(INSTALL_BUTTON, if working { "Установка…" } else { "Установить обновление" });
     refresh_action_state();
@@ -482,9 +497,15 @@ unsafe fn layout_controls(hwnd: HWND) {
     move_window(PATCH_BROWSE, RectI { x: left.right() - browse_w, y: left.y + s(120), w: browse_w, h: s(34) });
 
     move_window(INSTALL_BUTTON, RectI { x: action.x + s(18), y: action.y + s(20), w: action.w - s(36), h: s(48) });
-    move_window(FORCE_CHECK, RectI { x: action.x + s(18), y: action.y + s(82), w: action.w - s(70), h: s(27) });
-    move_window(FORCE_HELP, RectI { x: action.right() - s(44), y: action.y + s(80), w: s(26), h: s(27) });
-    move_window(ACTION_STATUS, RectI { x: action.x + s(18), y: action.y + s(122), w: action.w - s(36), h: s(35) });
+    let help_w = s(26);
+    let cli_w = s(42);
+    let help_x = action.right() - s(18) - help_w;
+    let cli_x = help_x - s(8) - cli_w;
+    let force_x = action.x + s(18);
+    move_window(FORCE_CHECK, RectI { x: force_x, y: action.y + s(82), w: (cli_x - s(8) - force_x).max(s(170)), h: s(27) });
+    move_window(CLI_HELP, RectI { x: cli_x, y: action.y + s(80), w: cli_w, h: s(27) });
+    move_window(FORCE_HELP, RectI { x: help_x, y: action.y + s(80), w: help_w, h: s(27) });
+    move_window(ACTION_STATUS, RectI { x: action.x + s(18), y: action.y + s(120), w: action.w - s(36), h: s(54) });
 
     move_window(INFO_TITLE, RectI { x: info.x + s(20), y: info.y + s(13), w: s(180), h: s(25) });
     let divider_x = info.x + info.w / 2;
@@ -493,26 +514,27 @@ unsafe fn layout_controls(hwnd: HWND) {
     let right_x = divider_x + s(28);
     let right_w = info.right() - right_x - s(24);
     let info_top = info.y + s(45);
-    let key_w = s(150);
+    let left_key_w = s(164);
+    let right_key_w = s(150);
     let line_h = s(25);
 
     move_window(TARGET_INFO_TITLE, RectI { x: left_x, y: info_top, w: left_w, h: s(24) });
     move_window(TARGET_STATE, RectI { x: left_x, y: info_top + s(27), w: left_w, h: s(24) });
-    move_window(TARGET_VERSION_KEY, RectI { x: left_x, y: info_top + s(58), w: key_w, h: line_h });
-    move_window(TARGET_VERSION_VALUE, RectI { x: left_x + key_w, y: info_top + s(58), w: left_w - key_w, h: line_h });
-    move_window(TARGET_UPDATE_KEY, RectI { x: left_x, y: info_top + s(83), w: key_w, h: line_h });
-    move_window(TARGET_UPDATE_VALUE, RectI { x: left_x + key_w, y: info_top + s(83), w: left_w - key_w, h: line_h });
-    move_window(TARGET_STRUCTURE_KEY, RectI { x: left_x, y: info_top + s(108), w: key_w, h: line_h });
-    move_window(TARGET_STRUCTURE_VALUE, RectI { x: left_x + key_w, y: info_top + s(108), w: left_w - key_w, h: line_h });
+    move_window(TARGET_VERSION_KEY, RectI { x: left_x, y: info_top + s(58), w: left_key_w, h: line_h });
+    move_window(TARGET_VERSION_VALUE, RectI { x: left_x + left_key_w, y: info_top + s(58), w: left_w - left_key_w, h: line_h });
+    move_window(TARGET_UPDATE_KEY, RectI { x: left_x, y: info_top + s(83), w: left_key_w, h: line_h });
+    move_window(TARGET_UPDATE_VALUE, RectI { x: left_x + left_key_w, y: info_top + s(83), w: left_w - left_key_w, h: line_h });
+    move_window(TARGET_STRUCTURE_KEY, RectI { x: left_x, y: info_top + s(108), w: left_key_w, h: line_h });
+    move_window(TARGET_STRUCTURE_VALUE, RectI { x: left_x + left_key_w, y: info_top + s(108), w: left_w - left_key_w, h: line_h });
 
     move_window(PATCH_INFO_TITLE, RectI { x: right_x, y: info_top, w: right_w, h: s(24) });
     move_window(PATCH_STATE, RectI { x: right_x, y: info_top + s(27), w: right_w, h: s(24) });
-    move_window(PATCH_NAME_KEY, RectI { x: right_x, y: info_top + s(58), w: key_w, h: line_h });
-    move_window(PATCH_NAME_VALUE, RectI { x: right_x + key_w, y: info_top + s(58), w: right_w - key_w, h: line_h });
-    move_window(PATCH_DATE_KEY, RectI { x: right_x, y: info_top + s(83), w: key_w, h: line_h });
-    move_window(PATCH_DATE_VALUE, RectI { x: right_x + key_w, y: info_top + s(83), w: right_w - key_w, h: line_h });
-    move_window(PATCH_SIZE_KEY, RectI { x: right_x, y: info_top + s(108), w: key_w, h: line_h });
-    move_window(PATCH_SIZE_VALUE, RectI { x: right_x + key_w, y: info_top + s(108), w: right_w - key_w, h: line_h });
+    move_window(PATCH_NAME_KEY, RectI { x: right_x, y: info_top + s(58), w: right_key_w, h: line_h });
+    move_window(PATCH_NAME_VALUE, RectI { x: right_x + right_key_w, y: info_top + s(58), w: right_w - right_key_w, h: line_h });
+    move_window(PATCH_DATE_KEY, RectI { x: right_x, y: info_top + s(83), w: right_key_w, h: line_h });
+    move_window(PATCH_DATE_VALUE, RectI { x: right_x + right_key_w, y: info_top + s(83), w: right_w - right_key_w, h: line_h });
+    move_window(PATCH_SIZE_KEY, RectI { x: right_x, y: info_top + s(108), w: right_key_w, h: line_h });
+    move_window(PATCH_SIZE_VALUE, RectI { x: right_x + right_key_w, y: info_top + s(108), w: right_w - right_key_w, h: line_h });
 
     move_window(LOG_TITLE, RectI { x: log.x + s(22), y: log.y + s(14), w: s(190), h: s(26) });
     move_window(CLEAR_LOG_BUTTON, RectI { x: log.right() - s(144), y: log.y + s(10), w: s(122), h: s(31) });
@@ -534,15 +556,16 @@ unsafe fn create_controls(hwnd: HWND) {
 
     INSTALL_BUTTON = make_control_ex(0, "BUTTON", "Установить обновление", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, hwnd, ID_INSTALL);
     FORCE_CHECK = make_control_ex(0, "BUTTON", "Принудительная установка", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, hwnd, ID_FORCE);
+    CLI_HELP = make_control_ex(0, "BUTTON", "CLI", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, hwnd, ID_CLI_HELP);
     FORCE_HELP = make_control_ex(0, "BUTTON", "?", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, hwnd, ID_FORCE_HELP);
-    ACTION_STATUS = make_static(hwnd, "Выберите корректную установку Jupiter и ZIP-патч", SS_ENDELLIPSIS);
+    ACTION_STATUS = make_static(hwnd, "Выберите установку Jupiter\r\nи ZIP-патч.", SS_LEFT);
 
     INFO_TITLE = make_static(hwnd, "Информация", 0);
     TARGET_INFO_TITLE = make_static(hwnd, "Установка Jupiter", 0);
     TARGET_STATE = make_static(hwnd, "Выберите каталог установки Jupiter", SS_ENDELLIPSIS);
     TARGET_VERSION_KEY = make_static(hwnd, "Domino8.exe", 0);
     TARGET_VERSION_VALUE = make_static(hwnd, "—", SS_ENDELLIPSIS);
-    TARGET_UPDATE_KEY = make_static(hwnd, "Последнее", 0);
+    TARGET_UPDATE_KEY = make_static(hwnd, "Установленный патч", 0);
     TARGET_UPDATE_VALUE = make_static(hwnd, "—", SS_ENDELLIPSIS);
     TARGET_STRUCTURE_KEY = make_static(hwnd, "Структура", 0);
     TARGET_STRUCTURE_VALUE = make_static(hwnd, "BIN / PROJECT / config", SS_ENDELLIPSIS);
@@ -589,7 +612,7 @@ unsafe fn static_background(control: HWND) -> (COLORREF, HBRUSH) {
 
 unsafe fn register_dialog_class(instance: HINSTANCE) {
     if DIALOG_CLASS_REGISTERED { return; }
-    let class = w("JPatch2StyledDialogV212");
+    let class = w("JPatch2StyledDialogV213");
     let wc = WNDCLASSW {
         style: CS_HREDRAW | CS_VREDRAW,
         lpfnWndProc: Some(dialog_wndproc),
@@ -608,11 +631,12 @@ unsafe fn show_app_dialog(owner: HWND, title: &str, message: &str, kind: i32, sh
     DIALOG_KIND = kind;
     let instance = GetModuleHandleW(null());
     register_dialog_class(instance);
-    let class = w("JPatch2StyledDialogV212");
+    let class = w("JPatch2StyledDialogV213");
     let style = WS_CAPTION | WS_SYSMENU | WS_POPUP;
     let ex = WS_EX_DLGMODALFRAME;
-    let client_w = s(520);
-    let client_h = s(245);
+    let long_dialog = message.chars().count() > 150 || message.contains("JPatch2.exe");
+    let client_w = s(if long_dialog { 640 } else { 540 });
+    let client_h = s(if long_dialog { 380 } else { 290 });
     let (win_w, win_h) = outer_size_for_client_with_style(client_w, client_h, style, ex);
     let mut owner_rect: RECT = zeroed();
     GetWindowRect(owner, &mut owner_rect);
@@ -629,7 +653,7 @@ unsafe fn show_app_dialog(owner: HWND, title: &str, message: &str, kind: i32, sh
     move_window(heading, RectI { x: s(36), y: s(24), w: client_w - s(72), h: s(28) });
 
     let body = make_static(dialog, message, SS_LEFT);
-    move_window(body, RectI { x: s(36), y: s(67), w: client_w - s(72), h: s(105) });
+    move_window(body, RectI { x: s(36), y: s(67), w: client_w - s(72), h: client_h - s(135) });
 
     let ok = make_control_ex(0, "BUTTON", "OK", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, dialog, ID_DIALOG_OK);
     move_window(ok, RectI { x: client_w - s(126), y: client_h - s(50), w: s(90), h: s(32) });
@@ -729,7 +753,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
         }
         WM_GETMINMAXINFO => {
             let mmi = &mut *(lparam as *mut MINMAXINFO);
-            let (mw, mh) = outer_size_for_client(s(800), s(600));
+            let (mw, mh) = outer_size_for_client(s(840), s(600));
             mmi.ptMinTrackSize.x = mw;
             mmi.ptMinTrackSize.y = mh;
             0
@@ -852,8 +876,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
                     show_app_dialog(
                         hwnd,
                         "Принудительная установка",
-                        "--force разрешает продолжить, если LAST_UPDATE отсутствует или некорректен, а также установить патч не новее текущего.\n\nЕсли run.ini или LAST_UPDATE некорректен, JPatch2 не создаёт и не изменяет его после установки. Резервная копия и её проверка не отключаются.",
+                        "--force разрешает продолжить установку, если LAST_UPDATE отсутствует или некорректен, а также если выбранный патч не новее установленного.\n\nЕсли run.ini или LAST_UPDATE отсутствует/некорректен, JPatch2 не создаёт и не изменяет run.ini после установки.\n\nРезервная копия и её обязательная проверка при --force не отключаются.",
                         3,
+                        false,
+                    );
+                }
+                ID_CLI_HELP => {
+                    show_app_dialog(
+                        hwnd,
+                        "Тихая установка / CLI",
+                        "JPatch2 можно запускать без GUI из командной строки.\n\nОбычная установка:\nJPatch2.exe --target \"C:\\JP\" --patch \"D:\\Updates\\JUPITER 2026-10-11 12-00.zip\"\n\nПринудительная установка:\nJPatch2.exe --target \"C:\\JP\" --patch \"D:\\Updates\\JUPITER 2026-10-11 12-00.zip\" --force\n\nКоды выхода: 0 — успешно; 2 — ошибка параметров; 10 — ошибка обновления.",
+                        0,
                         false,
                     );
                 }
@@ -919,7 +952,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
             } else {
                 INSTALL_RESULT_KIND = 3;
                 ACTION_STATE_KIND = 3;
-                set_text(ACTION_STATUS, "Ошибка обновления — подробности в логе");
+                set_text(ACTION_STATUS, "Ошибка обновления.\r\nПодробности в логе.");
                 redraw(INSTALL_BUTTON);
                 show_app_dialog(hwnd, "Ошибка обновления", &message, 2, true);
             }
@@ -951,7 +984,7 @@ pub fn run() -> Result<(), String> {
     unsafe {
         CURRENT_DPI = system_dpi();
         let instance: HINSTANCE = GetModuleHandleW(null());
-        let class = w("JPatch2MainWindowV212");
+        let class = w("JPatch2MainWindowV213");
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wndproc), cbClsExtra: 0, cbWndExtra: 0,
@@ -966,9 +999,10 @@ pub fn run() -> Result<(), String> {
         let client_h = scale_for_dpi(680, CURRENT_DPI);
         let (width, height) = outer_size_for_client(client_w, client_h);
         let title = format!("JPatch2 {}", env!("CARGO_PKG_VERSION"));
+        let (x, y) = centered_work_area_position(width, height);
         let hwnd = CreateWindowExW(
             0, class.as_ptr(), w(&title).as_ptr(), WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT, CW_USEDEFAULT, width, height,
+            x, y, width, height,
             null_mut(), null_mut(), instance, null_mut(),
         );
         if hwnd.is_null() { return Err("Не удалось создать окно JPatch2".to_string()); }
@@ -1008,7 +1042,7 @@ mod tests {
     #[test]
     fn minimum_layout_does_not_overlap() {
         for dpi in [96u32, 120u32, 144u32] {
-            let width = scale_for_dpi(800, dpi);
+            let width = scale_for_dpi(840, dpi);
             let height = scale_for_dpi(600, dpi);
             let layout = layout_for_size(width, height, dpi);
             assert!(layout.top_left.right() < layout.action_card.x);

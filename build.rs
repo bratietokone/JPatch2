@@ -1,0 +1,35 @@
+fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+
+    let manifest = r#"
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="2.0.0.0" processorArchitecture="*" name="Jupiter.JPatch2" type="win32"/>
+  <description>JPatch2</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+</assembly>
+"#;
+
+    let mut res = winres::WindowsResource::new();
+    res.set_icon("assets/jpatch.ico");
+    res.set_manifest(manifest);
+    res.set("FileDescription", "JPatch2");
+    res.set("ProductName", "JPatch2");
+    res.set("CompanyName", "Jupiter");
+    res.set("FileVersion", "2.0.0.0");
+    res.set("ProductVersion", "2.0.0.0");
+    res.set("OriginalFilename", "JPatch2.exe");
+    res.compile().expect("failed to compile Windows resources");
+}

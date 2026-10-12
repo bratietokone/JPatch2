@@ -23,14 +23,14 @@ jobs:
       - name: Apply GUI patch
         run: python scripts/patch_gui_230.py
 
-      - name: Commit GUI patch
+      - name: Commit patch
         run: |
           if git diff --quiet; then
-            echo 'No GUI changes required.'
+            echo 'No changes required.'
             exit 0
           fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add src/gui_v4.rs
-          git commit -m 'Add backup-only options to GUI'
+          git add src/gui_v4.rs README.md CHANGELOG.md
+          git commit -m 'Align backup-only behavior and documentation'
           git push origin HEAD:main

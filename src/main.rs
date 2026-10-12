@@ -3,7 +3,7 @@
 #[cfg(not(windows))]
 compile_error!("JPatch2 собирается только для Windows");
 
-#[path = "gui_v3.rs"]
+#[path = "gui_v4.rs"]
 mod gui;
 mod ini;
 mod logging;
@@ -63,8 +63,6 @@ fn attach_console() {
             SetStdHandle(STD_INPUT_HANDLE, input);
         }
 
-        // Rust пишет UTF-8. Переводим Windows Console Host на UTF-8,
-        // чтобы русский текст не зависел от системной OEM-кодировки.
         SetConsoleOutputCP(CP_UTF8);
         SetConsoleCP(CP_UTF8);
     }
@@ -157,7 +155,6 @@ fn confirm_batch() -> bool {
 fn pause_before_exit() {
     println!("\nДля закрытия нажмите любую клавишу...");
     let _ = io::stdout().flush();
-    // cmd /C pause даёт именно ожидание одной клавиши, а не Enter.
     let _ = std::process::Command::new("cmd.exe")
         .args(["/C", "pause >nul"])
         .status();

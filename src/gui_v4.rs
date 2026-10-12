@@ -1126,7 +1126,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
         }
         WM_GETMINMAXINFO => {
             let mmi = &mut *(lparam as *mut MINMAXINFO);
-            let (mw, mh) = outer_size_for_client(s(900), s(650));
+            let (mw, mh) = outer_size_for_client(s(900), s(660));
             mmi.ptMinTrackSize.x = mw;
             mmi.ptMinTrackSize.y = mh;
             0
@@ -1559,7 +1559,7 @@ mod tests {
     fn minimum_layout_does_not_overlap() {
         for dpi in [96u32, 120u32, 144u32] {
             let width = scale_for_dpi(900, dpi);
-            let height = scale_for_dpi(650, dpi);
+            let height = scale_for_dpi(660, dpi);
             let layout = layout_for_size(width, height, dpi);
             assert!(layout.top_left.right() < layout.action_card.x);
             assert!(layout.info_card.y >= layout.top_left.bottom());
@@ -1568,4 +1568,5 @@ mod tests {
         }
     }
 }
+
 

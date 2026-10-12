@@ -18,9 +18,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Rust stable
+      - name: Install Rust 1.76.0
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.76.0
           targets: x86_64-pc-windows-msvc
 
       - name: Validate release version
@@ -56,6 +57,16 @@ jobs:
       - name: Build release
         shell: pwsh
         run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Verify legacy Windows imports
+        shell: pwsh
+        run: |
+          $exe = "target\x86_64-pc-windows-msvc\release\JPatch2.exe"
+          $dump = & dumpbin /imports $exe 2>&1 | Out-String
+          if ($dump -match 'ProcessPrng') {
+            throw "Несовместимый импорт ProcessPrng обнаружен в JPatch2.exe"
+          }
+          Write-Host "Legacy Windows import check: ProcessPrng not found"
 
       - name: Prepare artifact
         shell: pwsh

@@ -1040,7 +1040,7 @@ unsafe extern "system" fn dialog_wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, 
         }
         WM_COMMAND => {
             match (wparam & 0xffff) as usize {
-                ID_DIALOG_OK => DestroyWindow(hwnd),
+                ID_DIALOG_OK => { DestroyWindow(hwnd); }
                 ID_DIALOG_LOG => {
                     if let Ok(exe) = std::env::current_exe() {
                         if let Some(dir) = exe.parent() {
@@ -1568,3 +1568,4 @@ mod tests {
         }
     }
 }
+

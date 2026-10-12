@@ -23,7 +23,7 @@ use winapi::um::fileapi::{CreateFileW, OPEN_EXISTING};
 use winapi::um::handleapi::INVALID_HANDLE_VALUE;
 use winapi::um::processenv::SetStdHandle;
 use winapi::um::winbase::{STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
-use winapi::um::wincon::{AllocConsole, AttachConsole, SetConsoleCP, SetConsoleOutputCP, ATTACH_PARENT_PROCESS};
+use winapi::um::wincon::{AttachConsole, SetConsoleCP, SetConsoleOutputCP, ATTACH_PARENT_PROCESS};
 use winapi::um::winnt::{FILE_SHARE_READ, FILE_SHARE_WRITE, GENERIC_READ, GENERIC_WRITE};
 
 const CP_UTF8: u32 = 65001;
@@ -32,9 +32,7 @@ fn w(s: &str) -> Vec<u16> { OsStr::new(s).encode_wide().chain(std::iter::once(0)
 
 fn attach_console() {
     unsafe {
-        if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
-            let _ = AllocConsole();
-        }
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
 
         let out = CreateFileW(
             w("CONOUT$").as_ptr(),
@@ -282,3 +280,4 @@ fn main() {
     }
     std::process::exit(exit_code);
 }
+

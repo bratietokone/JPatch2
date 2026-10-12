@@ -10,8 +10,10 @@ use std::sync::Arc;
 #[derive(Debug, Clone)]
 pub struct InstallOptions {
     pub target: PathBuf,
-    pub patch: PathBuf,
+    pub patch: Option<PathBuf>,
     pub force: bool,
+    pub backup_only: bool,
+    pub delete_previous_backups: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -155,9 +157,24 @@ fn validate_target_structure(target: &Path, logger: &Arc<Logger>) -> Result<(), 
     Ok(())
 }
 
+fn create_and_verify_backup(target: &Path, delete_previous: bool, logger: &Arc<Logger>) -> Result<PathBuf, String> {
+    let backup = zip_util::backup_path(target);
+    zip_util::create_backup(target, &backup, logger)?;
+    if let Err(e) = zip_util::verify_backup(&backup, logger) {
+        logger.error(format!("Резервная копия не прошла проверку: {}", e));
+        return Err("Операция отменена: резервная копия не прошла обязательную проверку".to_string());
+    }
+    if delete_previous {
+        zip_util::delete_previous_backups(target, &backup, logger)?;
+    }
+    Ok(backup)
+}
+
 pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), String> {
-    logger.info(format!("JPatch2 {}: начало обновления", env!("CARGO_PKG_VERSION")));
-    logger.info(format!("Режим force: {}", if opt.force { "ON" } else { "OFF" }));
+    logger.info(format!("JPatch2 {}: начало операции", env!("CARGO_PKG_VERSION")));
+    logger.info(format!("Режим: {}", if opt.backup_only { "только резервная копия" } else { "обновление" }));
+    logger.info(format!("Удаление предыдущих backup: {}", if opt.delete_previous_backups { "ON" } else { "OFF" }));
+    logger.info(format!("Режим force: {}", if opt.force && !opt.backup_only { "ON" } else { "OFF" }));
     logger.info(format!("Выбранная директория: {}", opt.target.display()));
 
     let target = resolve_target(&opt.target)?;
@@ -165,6 +182,14 @@ pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), Stri
         logger.info(format!("Автоматически найдена директория JUPITER: {}", target.display()));
     }
     validate_target_structure(&target, logger)?;
+
+    if opt.backup_only {
+        windows_util::disconnect_other_rdp_sessions(logger);
+        windows_util::stop_jupiter_processes(logger)?;
+        let backup = create_and_verify_backup(&target, opt.delete_previous_backups, logger)?;
+        logger.success(format!("Резервная копия Jupiter создана и проверена: {}", backup.display()));
+        return Ok(());
+    }
 
     let run_ini = target.join("BIN").join("run.ini");
     logger.info("Чтение BIN\\run.ini / [common] LAST_UPDATE");
@@ -182,11 +207,12 @@ pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), Stri
         }
     };
 
-    if !opt.patch.is_file() { return Err(format!("Архив обновления не найден: {}", opt.patch.display())); }
-    logger.info(format!("Архив обновления: {}", opt.patch.display()));
-    let patch_dt = parse_patch_datetime(&opt.patch)?;
+    let patch = opt.patch.as_ref().ok_or_else(|| "Не указан архив обновления".to_string())?;
+    if !patch.is_file() { return Err(format!("Архив обновления не найден: {}", patch.display())); }
+    logger.info(format!("Архив обновления: {}", patch.display()));
+    let patch_dt = parse_patch_datetime(patch)?;
     logger.info(format!("Дата патча: {}", patch_dt.format("%d/%m/%Y %H:%M:%S")));
-    let count = zip_util::validate_patch(&opt.patch)?;
+    let count = zip_util::validate_patch(patch)?;
     logger.info(format!("Проверка архива обновления: OK (записей: {})", count));
 
     if let Some(installed) = installed {
@@ -206,14 +232,9 @@ pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), Stri
     windows_util::stop_jupiter_processes(logger)?;
     zip_util::check_rw_access(&target, logger)?;
 
-    let backup = zip_util::backup_path(&target);
-    zip_util::create_backup(&target, &backup, logger)?;
-    if let Err(e) = zip_util::verify_backup(&backup, logger) {
-        logger.error(format!("Резервная копия не прошла проверку: {}", e));
-        return Err("Обновление отменено: резервная копия не прошла обязательную проверку".to_string());
-    }
+    let _backup = create_and_verify_backup(&target, opt.delete_previous_backups, logger)?;
 
-    zip_util::extract_patch(&opt.patch, &target, logger)?;
+    zip_util::extract_patch(patch, &target, logger)?;
 
     if can_write_last_update {
         logger.info("Обновление LAST_UPDATE");

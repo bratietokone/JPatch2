@@ -632,11 +632,12 @@ unsafe fn refresh_batch_action_state() {
         EnableWindow(BATCH_INSTALL_BUTTON, 0);
     } else if backup_only {
         BATCH_ACTION_STATE_KIND = 1;
-        set_text(BATCH_ACTION_STATUS, if batch_delete_backups_checked() {
-            &format!("Готово к backup: {} из {}. Предыдущие\r\nbackup будут удалены после проверки новых.", selected, total)
+        let backup_status = if batch_delete_backups_checked() {
+            format!("Готово к backup: {} из {}. Предыдущие\r\nbackup будут удалены после проверки новых.", selected, total)
         } else {
-            &format!("Готово к backup. Выбрано установок: {} из {}.", selected, total)
-        });
+            format!("Готово к backup. Выбрано установок: {} из {}.", selected, total)
+        };
+        set_text(BATCH_ACTION_STATUS, &backup_status);
         EnableWindow(BATCH_INSTALL_BUTTON, 1);
     } else if !BATCH_PATCH_VALID {
         BATCH_ACTION_STATE_KIND = 0;
@@ -1465,7 +1466,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
                         let mut errors = 0usize;
                         for (position, (row_index, target)) in selected.into_iter().enumerate() {
                             let n = position + 1;
-                            post_batch_status(hwnd, row_index, 1, format!(if backup_only { "Backup [{}/{}]" } else { "Обновляется [{}/{}]" }, n, total));
+                            post_batch_status(hwnd, row_index, 1, if backup_only { format!("Backup [{}/{}]", n, total) } else { format!("Обновляется [{}/{}]", n, total) });
                             logger.info(format!("========== [{}/{}] {} ==========" , n, total, target.display()));
                             let options = InstallOptions { target: target.clone(), patch: patch.clone(), force, backup_only, delete_previous_backups };
                             match updater::run_update(&options, &logger) {

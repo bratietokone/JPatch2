@@ -62,8 +62,8 @@ jobs:
         shell: pwsh
         run: |
           $exe = "target\x86_64-pc-windows-msvc\release\JPatch2.exe"
-          $dump = & dumpbin /imports $exe 2>&1 | Out-String
-          if ($dump -match 'ProcessPrng') {
+          python -c "import pathlib,sys; data=pathlib.Path(r'$exe').read_bytes(); sys.exit(1 if b'ProcessPrng' in data else 0)"
+          if ($LASTEXITCODE -ne 0) {
             throw "Несовместимый импорт ProcessPrng обнаружен в JPatch2.exe"
           }
           Write-Host "Legacy Windows import check: ProcessPrng not found"

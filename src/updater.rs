@@ -184,8 +184,7 @@ pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), Stri
     validate_target_structure(&target, logger)?;
 
     if opt.backup_only {
-        windows_util::disconnect_other_rdp_sessions(logger);
-        windows_util::stop_jupiter_processes(logger)?;
+        logger.info("Режим только backup: процессы Jupiter и RDP-сессии не останавливаются");
         let backup = create_and_verify_backup(&target, opt.delete_previous_backups, logger)?;
         logger.success(format!("Резервная копия Jupiter создана и проверена: {}", backup.display()));
         return Ok(());

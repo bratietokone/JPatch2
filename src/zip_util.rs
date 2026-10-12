@@ -78,6 +78,28 @@ pub fn backup_path(target: &Path) -> PathBuf {
     target.join(format!("Jupiter - удалить после {}.zip", delete_after))
 }
 
+fn is_jpatch_backup(path: &Path) -> bool {
+    if !path.is_file() { return false; }
+    let Some(name) = path.file_name().and_then(|v| v.to_str()) else { return false; };
+    let lower = name.to_lowercase();
+    lower.starts_with("jupiter - удалить после ") && lower.ends_with(".zip")
+}
+
+pub fn delete_previous_backups(target: &Path, keep: &Path, logger: &Arc<Logger>) -> Result<usize, String> {
+    logger.info("Удаление предыдущих резервных копий JPatch2");
+    let mut deleted = 0usize;
+    for entry in fs::read_dir(target).map_err(|e| format!("Не удалось прочитать каталог {}: {}", target.display(), e))? {
+        let entry = entry.map_err(|e| format!("Ошибка чтения каталога {}: {}", target.display(), e))?;
+        let path = entry.path();
+        if path == keep || !is_jpatch_backup(&path) { continue; }
+        fs::remove_file(&path).map_err(|e| format!("Не удалось удалить предыдущий backup {}: {}", path.display(), e))?;
+        deleted += 1;
+        logger.info(format!("Удалён предыдущий backup: {}", path.display()));
+    }
+    logger.info(format!("Удалено предыдущих backup: {}", deleted));
+    Ok(deleted)
+}
+
 pub fn create_backup(target: &Path, output: &Path, logger: &Arc<Logger>) -> Result<(), String> {
     logger.info(format!("Создание резервной копии: {}", output.display()));
     if output.exists() {

@@ -1,0 +1,38 @@
+name: Apply temporary source fixes
+
+permissions:
+  contents: write
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'scripts/source_fix.ps1'
+      - '.github/workflows/source-fix.yml'
+
+jobs:
+  fix:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply fixes
+        shell: pwsh
+        run: .\scripts\source_fix.ps1
+
+      - name: Commit fixes
+        shell: pwsh
+        run: |
+          if (git diff --quiet) {
+            Write-Host 'No source changes required.'
+            exit 0
+          }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/main.rs src/gui_v4.rs
+          git commit -m 'Apply 2.2.0 source compatibility fixes'
+          git push origin HEAD:main

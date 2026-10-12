@@ -54,6 +54,8 @@ const ID_INSTALL: usize = 1006;
 const ID_FORCE_HELP: usize = 1007;
 const ID_CLEAR_LOG: usize = 1008;
 const ID_CLI_HELP: usize = 1009;
+const ID_BACKUP_ONLY: usize = 1010;
+const ID_DELETE_BACKUPS: usize = 1011;
 
 const ID_BATCH_PATCH: usize = 1101;
 const ID_BATCH_PATCH_BROWSE: usize = 1102;
@@ -65,6 +67,8 @@ const ID_BATCH_FORCE: usize = 1107;
 const ID_BATCH_INSTALL: usize = 1108;
 const ID_BATCH_FORCE_HELP: usize = 1109;
 const ID_BATCH_CLI_HELP: usize = 1110;
+const ID_BATCH_BACKUP_ONLY: usize = 1111;
+const ID_BATCH_DELETE_BACKUPS: usize = 1112;
 
 const ID_DIALOG_OK: usize = 2001;
 const ID_DIALOG_LOG: usize = 2002;
@@ -86,6 +90,8 @@ static mut PATCH_BROWSE: HWND = null_mut();
 static mut FORCE_CHECK: HWND = null_mut();
 static mut FORCE_HELP: HWND = null_mut();
 static mut CLI_HELP: HWND = null_mut();
+static mut BACKUP_ONLY_CHECK: HWND = null_mut();
+static mut DELETE_BACKUPS_CHECK: HWND = null_mut();
 static mut INSTALL_BUTTON: HWND = null_mut();
 static mut ACTION_STATUS: HWND = null_mut();
 static mut INFO_TITLE: HWND = null_mut();
@@ -118,6 +124,8 @@ static mut BATCH_LIST: HWND = null_mut();
 static mut BATCH_FORCE_CHECK: HWND = null_mut();
 static mut BATCH_FORCE_HELP: HWND = null_mut();
 static mut BATCH_CLI_HELP: HWND = null_mut();
+static mut BATCH_BACKUP_ONLY_CHECK: HWND = null_mut();
+static mut BATCH_DELETE_BACKUPS_CHECK: HWND = null_mut();
 static mut BATCH_INSTALL_BUTTON: HWND = null_mut();
 static mut BATCH_ACTION_STATUS: HWND = null_mut();
 
@@ -204,7 +212,7 @@ fn layout_for_size(client_w: i32, client_h: i32, dpi: u32) -> Layout {
     let tab_y = sc(14);
     let content_y = sc(58);
     let action_w = sc(350);
-    let top_h = sc(188);
+    let top_h = sc(220);
     let info_h = sc(206);
     let action_x = client_w - margin - action_w;
     let left_w = (action_x - gap - margin).max(sc(460));
@@ -396,8 +404,20 @@ unsafe fn set_patch_info(info: &PatchInfo) {
 unsafe fn force_checked() -> bool {
     SendMessageW(FORCE_CHECK, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
 }
+unsafe fn backup_only_checked() -> bool {
+    SendMessageW(BACKUP_ONLY_CHECK, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
+}
+unsafe fn delete_backups_checked() -> bool {
+    SendMessageW(DELETE_BACKUPS_CHECK, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
+}
 unsafe fn batch_force_checked() -> bool {
     SendMessageW(BATCH_FORCE_CHECK, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
+}
+unsafe fn batch_backup_only_checked() -> bool {
+    SendMessageW(BATCH_BACKUP_ONLY_CHECK, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
+}
+unsafe fn batch_delete_backups_checked() -> bool {
+    SendMessageW(BATCH_DELETE_BACKUPS_CHECK, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
 }
 unsafe fn reset_install_result() {
     if !UPDATING {
@@ -415,12 +435,33 @@ unsafe fn refresh_action_state() {
     if UPDATING && ACTIVE_TAB == 0 {
         ACTION_STATE_KIND = 2;
         INSTALL_RESULT_KIND = 1;
-        set_text(ACTION_STATUS, "Обновление выполняется…");
+        set_text(ACTION_STATUS, if backup_only_checked() { "Создание резервной копии…" } else { "Обновление выполняется…" });
         EnableWindow(INSTALL_BUTTON, 0);
         redraw(INSTALL_BUTTON);
         return;
     }
-    if TARGET_VALID && PATCH_VALID {
+    let backup_only = backup_only_checked();
+    EnableWindow(PATCH_EDIT, if backup_only { 0 } else { 1 });
+    EnableWindow(PATCH_BROWSE, if backup_only { 0 } else { 1 });
+    EnableWindow(FORCE_CHECK, if backup_only { 0 } else { 1 });
+    EnableWindow(FORCE_HELP, if backup_only { 0 } else { 1 });
+    set_text(INSTALL_BUTTON, if backup_only { "Создать резервную копию" } else { "Установить обновление" });
+
+    if backup_only {
+        if TARGET_VALID {
+            ACTION_STATE_KIND = 1;
+            set_text(ACTION_STATUS, if delete_backups_checked() {
+                "Готово к backup. После проверки нового\r\nпредыдущие backup будут удалены."
+            } else {
+                "Готово к созданию резервной копии"
+            });
+            EnableWindow(INSTALL_BUTTON, 1);
+        } else {
+            ACTION_STATE_KIND = 0;
+            set_text(ACTION_STATUS, "Выберите установку Jupiter\r\nдля резервного копирования.");
+            EnableWindow(INSTALL_BUTTON, 0);
+        }
+    } else if TARGET_VALID && PATCH_VALID {
         if !TARGET_LAST_UPDATE_VALID && !force_checked() {
             ACTION_STATE_KIND = 3;
             set_text(ACTION_STATUS, "Установленный патч не определён.\r\nВключите принудительную установку.");
@@ -528,7 +569,7 @@ unsafe fn render_batch_list() {
     for (index, item) in batch_items().iter().enumerate() {
         let mark = if item.selected { "☑" } else { "☐" };
         let mut status = item.status.clone();
-        if status == "Готов" && item.needs_force && !force {
+        if status == "Готов" && item.needs_force && !force && !batch_backup_only_checked() {
             status = "Требуется принудительная установка".to_string();
         }
         let row = format!(
@@ -567,11 +608,18 @@ unsafe fn refresh_batch_action_state() {
     if UPDATING && ACTIVE_TAB == 1 {
         BATCH_ACTION_STATE_KIND = 2;
         BATCH_RESULT_KIND = 1;
-        set_text(BATCH_ACTION_STATUS, "Массовое обновление выполняется…");
+        set_text(BATCH_ACTION_STATUS, if batch_backup_only_checked() { "Массовое резервное копирование выполняется…" } else { "Массовое обновление выполняется…" });
         EnableWindow(BATCH_INSTALL_BUTTON, 0);
         redraw(BATCH_INSTALL_BUTTON);
         return;
     }
+    let backup_only = batch_backup_only_checked();
+    EnableWindow(BATCH_PATCH_EDIT, if backup_only { 0 } else { 1 });
+    EnableWindow(BATCH_PATCH_BROWSE, if backup_only { 0 } else { 1 });
+    EnableWindow(BATCH_FORCE_CHECK, if backup_only { 0 } else { 1 });
+    EnableWindow(BATCH_FORCE_HELP, if backup_only { 0 } else { 1 });
+    set_text(BATCH_INSTALL_BUTTON, if backup_only { "Создать backup выбранных" } else { "Обновить выбранные" });
+
     let total = batch_items().len();
     let selected = selected_batch_count();
     if total == 0 {
@@ -582,6 +630,14 @@ unsafe fn refresh_batch_action_state() {
         BATCH_ACTION_STATE_KIND = 3;
         set_text(BATCH_ACTION_STATUS, &format!("Найдено: {}. Не выбрано ни одной установки.", total));
         EnableWindow(BATCH_INSTALL_BUTTON, 0);
+    } else if backup_only {
+        BATCH_ACTION_STATE_KIND = 1;
+        set_text(BATCH_ACTION_STATUS, if batch_delete_backups_checked() {
+            &format!("Готово к backup: {} из {}. Предыдущие\r\nbackup будут удалены после проверки новых.", selected, total)
+        } else {
+            &format!("Готово к backup. Выбрано установок: {} из {}.", selected, total)
+        });
+        EnableWindow(BATCH_INSTALL_BUTTON, 1);
     } else if !BATCH_PATCH_VALID {
         BATCH_ACTION_STATE_KIND = 0;
         set_text(BATCH_ACTION_STATUS, &format!("Выбрано установок: {} из {}.\r\nВыберите ZIP-патч.", selected, total));
@@ -672,19 +728,23 @@ unsafe fn clear_log() {
 unsafe fn set_single_working_state(working: bool) {
     UPDATING = working;
     let enabled = if working { 0 } else { 1 };
-    for control in [TARGET_EDIT, TARGET_BROWSE, PATCH_EDIT, PATCH_BROWSE, FORCE_CHECK, FORCE_HELP, CLI_HELP, CLEAR_LOG_BUTTON, TAB_SINGLE_BUTTON, TAB_BATCH_BUTTON] {
+    for control in [TARGET_EDIT, TARGET_BROWSE, PATCH_EDIT, PATCH_BROWSE, FORCE_CHECK, FORCE_HELP, CLI_HELP, BACKUP_ONLY_CHECK, DELETE_BACKUPS_CHECK, CLEAR_LOG_BUTTON, TAB_SINGLE_BUTTON, TAB_BATCH_BUTTON] {
         EnableWindow(control, enabled);
     }
-    set_text(INSTALL_BUTTON, if working { "Установка…" } else { "Установить обновление" });
+    set_text(INSTALL_BUTTON, if working {
+        if backup_only_checked() { "Создание backup…" } else { "Установка…" }
+    } else if backup_only_checked() { "Создать резервную копию" } else { "Установить обновление" });
     refresh_action_state();
 }
 unsafe fn set_batch_working_state(working: bool) {
     UPDATING = working;
     let enabled = if working { 0 } else { 1 };
-    for control in [BATCH_PATCH_EDIT, BATCH_PATCH_BROWSE, BATCH_REFRESH_BUTTON, BATCH_SELECT_ALL_BUTTON, BATCH_CLEAR_ALL_BUTTON, BATCH_LIST, BATCH_FORCE_CHECK, BATCH_FORCE_HELP, BATCH_CLI_HELP, CLEAR_LOG_BUTTON, TAB_SINGLE_BUTTON, TAB_BATCH_BUTTON] {
+    for control in [BATCH_PATCH_EDIT, BATCH_PATCH_BROWSE, BATCH_REFRESH_BUTTON, BATCH_SELECT_ALL_BUTTON, BATCH_CLEAR_ALL_BUTTON, BATCH_LIST, BATCH_FORCE_CHECK, BATCH_FORCE_HELP, BATCH_CLI_HELP, BATCH_BACKUP_ONLY_CHECK, BATCH_DELETE_BACKUPS_CHECK, CLEAR_LOG_BUTTON, TAB_SINGLE_BUTTON, TAB_BATCH_BUTTON] {
         EnableWindow(control, enabled);
     }
-    set_text(BATCH_INSTALL_BUTTON, if working { "Обновление…" } else { "Обновить выбранные" });
+    set_text(BATCH_INSTALL_BUTTON, if working {
+        if batch_backup_only_checked() { "Создание backup…" } else { "Обновление…" }
+    } else if batch_backup_only_checked() { "Создать backup выбранных" } else { "Обновить выбранные" });
     refresh_batch_action_state();
 }
 
@@ -728,16 +788,18 @@ unsafe fn layout_controls(hwnd: HWND) {
     move_window(PATCH_EDIT, RectI { x: left.x, y: left.y + s(121), w: left.w - browse_w - gap, h: edit_h });
     move_window(PATCH_BROWSE, RectI { x: left.right() - browse_w, y: left.y + s(120), w: browse_w, h: s(34) });
 
-    move_window(INSTALL_BUTTON, RectI { x: action.x + s(18), y: action.y + s(20), w: action.w - s(36), h: s(48) });
+    move_window(INSTALL_BUTTON, RectI { x: action.x + s(18), y: action.y + s(16), w: action.w - s(36), h: s(48) });
     let help_w = s(26);
     let cli_w = s(42);
     let help_x = action.right() - s(18) - help_w;
     let cli_x = help_x - s(8) - cli_w;
     let force_x = action.x + s(18);
-    move_window(FORCE_CHECK, RectI { x: force_x, y: action.y + s(82), w: (cli_x - s(8) - force_x).max(s(170)), h: s(27) });
-    move_window(FORCE_HELP, RectI { x: cli_x, y: action.y + s(80), w: help_w, h: s(27) });
-    move_window(CLI_HELP, RectI { x: help_x - s(16), y: action.y + s(80), w: cli_w, h: s(27) });
-    move_window(ACTION_STATUS, RectI { x: action.x + s(18), y: action.y + s(120), w: action.w - s(36), h: s(54) });
+    move_window(BACKUP_ONLY_CHECK, RectI { x: force_x, y: action.y + s(73), w: action.w - s(36), h: s(24) });
+    move_window(DELETE_BACKUPS_CHECK, RectI { x: force_x, y: action.y + s(99), w: action.w - s(36), h: s(24) });
+    move_window(FORCE_CHECK, RectI { x: force_x, y: action.y + s(126), w: (cli_x - s(8) - force_x).max(s(170)), h: s(27) });
+    move_window(FORCE_HELP, RectI { x: cli_x, y: action.y + s(124), w: help_w, h: s(27) });
+    move_window(CLI_HELP, RectI { x: help_x - s(16), y: action.y + s(124), w: cli_w, h: s(27) });
+    move_window(ACTION_STATUS, RectI { x: action.x + s(18), y: action.y + s(160), w: action.w - s(36), h: s(48) });
 
     move_window(BATCH_PATCH_LABEL, RectI { x: left.x, y: left.y + s(4), w: left.w, h: s(24) });
     move_window(BATCH_PATCH_EDIT, RectI { x: left.x, y: left.y + s(34), w: left.w - browse_w - gap, h: edit_h });
@@ -747,11 +809,13 @@ unsafe fn layout_controls(hwnd: HWND) {
     move_window(BATCH_SELECT_ALL_BUTTON, RectI { x: left.x + s(150), y: left.y + s(122), w: s(120), h: s(34) });
     move_window(BATCH_CLEAR_ALL_BUTTON, RectI { x: left.x + s(280), y: left.y + s(122), w: s(120), h: s(34) });
 
-    move_window(BATCH_INSTALL_BUTTON, RectI { x: action.x + s(18), y: action.y + s(20), w: action.w - s(36), h: s(48) });
-    move_window(BATCH_FORCE_CHECK, RectI { x: force_x, y: action.y + s(82), w: (cli_x - s(8) - force_x).max(s(170)), h: s(27) });
-    move_window(BATCH_FORCE_HELP, RectI { x: cli_x, y: action.y + s(80), w: help_w, h: s(27) });
-    move_window(BATCH_CLI_HELP, RectI { x: help_x - s(16), y: action.y + s(80), w: cli_w, h: s(27) });
-    move_window(BATCH_ACTION_STATUS, RectI { x: action.x + s(18), y: action.y + s(120), w: action.w - s(36), h: s(54) });
+    move_window(BATCH_INSTALL_BUTTON, RectI { x: action.x + s(18), y: action.y + s(16), w: action.w - s(36), h: s(48) });
+    move_window(BATCH_BACKUP_ONLY_CHECK, RectI { x: force_x, y: action.y + s(73), w: action.w - s(36), h: s(24) });
+    move_window(BATCH_DELETE_BACKUPS_CHECK, RectI { x: force_x, y: action.y + s(99), w: action.w - s(36), h: s(24) });
+    move_window(BATCH_FORCE_CHECK, RectI { x: force_x, y: action.y + s(126), w: (cli_x - s(8) - force_x).max(s(170)), h: s(27) });
+    move_window(BATCH_FORCE_HELP, RectI { x: cli_x, y: action.y + s(124), w: help_w, h: s(27) });
+    move_window(BATCH_CLI_HELP, RectI { x: help_x - s(16), y: action.y + s(124), w: cli_w, h: s(27) });
+    move_window(BATCH_ACTION_STATUS, RectI { x: action.x + s(18), y: action.y + s(160), w: action.w - s(36), h: s(48) });
 
     move_window(INFO_TITLE, RectI { x: info.x + s(20), y: info.y + s(13), w: s(180), h: s(25) });
     let divider_x = info.x + info.w / 2;
@@ -792,10 +856,10 @@ unsafe fn layout_controls(hwnd: HWND) {
     RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 
-unsafe fn single_controls() -> [HWND; 25] {
+unsafe fn single_controls() -> [HWND; 27] {
     [
         TARGET_LABEL, TARGET_EDIT, TARGET_BROWSE, PATCH_LABEL, PATCH_EDIT, PATCH_BROWSE,
-        FORCE_CHECK, FORCE_HELP, CLI_HELP, INSTALL_BUTTON, ACTION_STATUS, INFO_TITLE,
+        FORCE_CHECK, FORCE_HELP, CLI_HELP, BACKUP_ONLY_CHECK, DELETE_BACKUPS_CHECK, INSTALL_BUTTON, ACTION_STATUS, INFO_TITLE,
         TARGET_INFO_TITLE, TARGET_STATE, TARGET_VERSION_KEY, TARGET_VERSION_VALUE,
         TARGET_UPDATE_KEY, TARGET_UPDATE_VALUE, TARGET_STRUCTURE_KEY, TARGET_STRUCTURE_VALUE,
         PATCH_INFO_TITLE, PATCH_STATE, PATCH_NAME_KEY, PATCH_NAME_VALUE, PATCH_DATE_KEY,
@@ -804,12 +868,12 @@ unsafe fn single_controls() -> [HWND; 25] {
 unsafe fn single_extra_controls() -> [HWND; 3] {
     [PATCH_DATE_VALUE, PATCH_SIZE_KEY, PATCH_SIZE_VALUE]
 }
-unsafe fn batch_controls() -> [HWND; 13] {
+unsafe fn batch_controls() -> [HWND; 15] {
     [
         BATCH_PATCH_LABEL, BATCH_PATCH_EDIT, BATCH_PATCH_BROWSE, BATCH_PATCH_INFO,
         BATCH_REFRESH_BUTTON, BATCH_SELECT_ALL_BUTTON, BATCH_CLEAR_ALL_BUTTON,
         BATCH_LIST_TITLE, BATCH_LIST, BATCH_FORCE_CHECK, BATCH_FORCE_HELP,
-        BATCH_CLI_HELP, BATCH_INSTALL_BUTTON,
+        BATCH_CLI_HELP, BATCH_BACKUP_ONLY_CHECK, BATCH_DELETE_BACKUPS_CHECK, BATCH_INSTALL_BUTTON,
     ]
 }
 unsafe fn set_active_tab(hwnd: HWND, tab: i32) {
@@ -859,6 +923,8 @@ unsafe fn create_controls(hwnd: HWND) {
     FORCE_CHECK = make_control_ex(0, "BUTTON", "Принудительная установка", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, hwnd, ID_FORCE);
     FORCE_HELP = make_control_ex(0, "BUTTON", "?", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, hwnd, ID_FORCE_HELP);
     CLI_HELP = make_control_ex(0, "BUTTON", "CLI", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, hwnd, ID_CLI_HELP);
+    BACKUP_ONLY_CHECK = make_control_ex(0, "BUTTON", "Только бэкап", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, hwnd, ID_BACKUP_ONLY);
+    DELETE_BACKUPS_CHECK = make_control_ex(0, "BUTTON", "Удалить предыдущие бэкапы", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, hwnd, ID_DELETE_BACKUPS);
     ACTION_STATUS = make_static(hwnd, "Выберите установку Jupiter\r\nи ZIP-патч.", SS_LEFT);
 
     INFO_TITLE = make_static(hwnd, "Информация", 0);
@@ -900,6 +966,8 @@ unsafe fn create_controls(hwnd: HWND) {
     BATCH_FORCE_CHECK = make_control_ex(0, "BUTTON", "Принудительная установка", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, hwnd, ID_BATCH_FORCE);
     BATCH_FORCE_HELP = make_control_ex(0, "BUTTON", "?", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, hwnd, ID_BATCH_FORCE_HELP);
     BATCH_CLI_HELP = make_control_ex(0, "BUTTON", "CLI", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, hwnd, ID_BATCH_CLI_HELP);
+    BATCH_BACKUP_ONLY_CHECK = make_control_ex(0, "BUTTON", "Только бэкап", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, hwnd, ID_BATCH_BACKUP_ONLY);
+    BATCH_DELETE_BACKUPS_CHECK = make_control_ex(0, "BUTTON", "Удалить предыдущие бэкапы", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, hwnd, ID_BATCH_DELETE_BACKUPS);
     BATCH_INSTALL_BUTTON = make_control_ex(0, "BUTTON", "Обновить выбранные", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, hwnd, ID_BATCH_INSTALL);
     BATCH_ACTION_STATUS = make_static(hwnd, "Поиск установок Jupiter…", SS_LEFT);
 
@@ -940,7 +1008,7 @@ unsafe fn static_background(control: HWND) -> (COLORREF, HBRUSH) {
 
 unsafe fn register_dialog_class(instance: HINSTANCE) {
     if DIALOG_CLASS_REGISTERED { return; }
-    let class = w("JPatch2StyledDialogV220");
+    let class = w("JPatch2StyledDialogV230");
     let wc = WNDCLASSW {
         style: CS_HREDRAW | CS_VREDRAW,
         lpfnWndProc: Some(dialog_wndproc),
@@ -959,7 +1027,7 @@ unsafe fn show_app_dialog(owner: HWND, title: &str, message: &str, kind: i32, sh
     DIALOG_KIND = kind;
     let instance = GetModuleHandleW(null());
     register_dialog_class(instance);
-    let class = w("JPatch2StyledDialogV220");
+    let class = w("JPatch2StyledDialogV230");
     let style = WS_CAPTION | WS_SYSMENU | WS_POPUP;
     let ex = WS_EX_DLGMODALFRAME;
     let long_dialog = message.chars().count() > 150 || message.contains("JPatch2.exe");
@@ -1070,8 +1138,8 @@ unsafe fn show_force_help(hwnd: HWND) {
 unsafe fn show_cli_help(hwnd: HWND) {
     show_app_dialog(
         hwnd,
-        "CLI / тихая и массовая установка",
-        "Разовое обновление:\nJPatch2.exe --target \"C:\\JP\" --patch \"D:\\Updates\\JUPITER 2026-10-12 12-00.zip\"\n\nМассовое обновление всех найденных Jupiter:\nJPatch2.exe --all --patch \"D:\\Updates\\JUPITER 2026-10-12 12-00.zip\"\n\nПеред массовым обновлением CLI показывает найденные пути и запрашивает подтверждение. Параметр --y подтверждает запуск автоматически.\n\n--force включает принудительную установку.\n--silent отключает финальное ожидание нажатия клавиши.\n\nКоды выхода: 0 — успешно; 2 — ошибка параметров; 10 — ошибка обновления (в массовом режиме — если хотя бы одна установка завершилась ошибкой).",
+        "CLI / обновление и резервное копирование",
+        "Разовое обновление:\nJPatch2.exe --target \"C:\\JP\" --patch \"D:\\Updates\\JUPITER 2026-10-12 12-00.zip\"\n\nТолько backup:\nJPatch2.exe --target \"C:\\JP\" --backup-only\n\nМассовый backup всех найденных Jupiter:\nJPatch2.exe --all --backup-only\n\n--delete-backups удаляет предыдущие backup JPatch2 только после успешной проверки нового.\n--y автоматически подтверждает массовую операцию.\n--force включает принудительную установку патча.\n--silent отключает финальное ожидание нажатия клавиши.\n\nКоды выхода: 0 — успешно; 2 — ошибка параметров; 10 — ошибка операции (в массовом режиме — если хотя бы одна установка завершилась ошибкой).",
         0,
         false,
     );
@@ -1126,7 +1194,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
         }
         WM_GETMINMAXINFO => {
             let mmi = &mut *(lparam as *mut MINMAXINFO);
-            let (mw, mh) = outer_size_for_client(s(900), s(660));
+            let (mw, mh) = outer_size_for_client(s(900), s(700));
             mmi.ptMinTrackSize.x = mw;
             mmi.ptMinTrackSize.y = mh;
             0
@@ -1217,7 +1285,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
         WM_CTLCOLORBTN => {
             let hdc = wparam as winapi::shared::windef::HDC;
             let control = lparam as HWND;
-            if control == FORCE_CHECK || control == BATCH_FORCE_CHECK {
+            if control == FORCE_CHECK || control == BATCH_FORCE_CHECK || control == BACKUP_ONLY_CHECK || control == DELETE_BACKUPS_CHECK || control == BATCH_BACKUP_ONLY_CHECK || control == BATCH_DELETE_BACKUPS_CHECK {
                 SetBkMode(hdc, OPAQUE as i32);
                 SetBkColor(hdc, rgb(244, 248, 255));
                 SetTextColor(hdc, rgb(15, 23, 42));
@@ -1258,19 +1326,27 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
                 ID_TARGET if notify == EN_KILLFOCUS as UINT => refresh_target(),
                 ID_PATCH if notify == EN_KILLFOCUS as UINT => refresh_patch(),
                 ID_FORCE => { reset_install_result(); refresh_action_state(); }
+                ID_BACKUP_ONLY => {
+                    reset_install_result();
+                    if backup_only_checked() { SendMessageW(FORCE_CHECK, BM_SETCHECK, BST_UNCHECKED as WPARAM, 0); }
+                    refresh_action_state();
+                }
+                ID_DELETE_BACKUPS => { reset_install_result(); refresh_action_state(); }
                 ID_FORCE_HELP => show_force_help(hwnd),
                 ID_CLI_HELP => show_cli_help(hwnd),
                 ID_CLEAR_LOG => clear_log(),
                 ID_INSTALL => {
                     refresh_target();
-                    refresh_patch();
-                    if !TARGET_VALID || !PATCH_VALID {
-                        show_app_dialog(hwnd, "Проверьте параметры", "Проверьте директорию Jupiter и архив обновления.", 3, false);
+                    let backup_only = backup_only_checked();
+                    if !backup_only { refresh_patch(); }
+                    if !TARGET_VALID || (!backup_only && !PATCH_VALID) {
+                        show_app_dialog(hwnd, "Проверьте параметры", if backup_only { "Проверьте директорию Jupiter." } else { "Проверьте директорию Jupiter и архив обновления." }, 3, false);
                         return 0;
                     }
                     let target = PathBuf::from(text(TARGET_EDIT).trim());
-                    let patch = PathBuf::from(text(PATCH_EDIT).trim());
-                    let force = force_checked();
+                    let patch = if backup_only { None } else { Some(PathBuf::from(text(PATCH_EDIT).trim())) };
+                    let force = !backup_only && force_checked();
+                    let delete_previous_backups = delete_backups_checked();
                     clear_log();
                     set_single_working_state(true);
                     let hwnd_value = hwnd as usize;
@@ -1282,12 +1358,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
                         let logger = Logger::new(exe_dir, Some(sink));
                         if let Some(warn) = logger.init_warning() { logger.warn(warn); }
                         logger.info(format!("JPatch2 {} запущен", env!("CARGO_PKG_VERSION")));
-                        logger.info("Режим: GUI / разовое обновление");
+                        logger.info(if backup_only { "Режим: GUI / разовый backup" } else { "Режим: GUI / разовое обновление" });
                         logger.info(format!("Лог запуска: {}", logger.path().display()));
-                        let options = InstallOptions { target, patch, force };
+                        let options = InstallOptions { target, patch, force, backup_only, delete_previous_backups };
                         let result = updater::run_update(&options, &logger);
                         let (code, message) = match result {
-                            Ok(()) => (0usize, "Обновление Jupiter завершено успешно".to_string()),
+                            Ok(()) => (0usize, if backup_only { "Резервная копия Jupiter создана и проверена успешно".to_string() } else { "Обновление Jupiter завершено успешно".to_string() }),
                             Err(error) => { logger.error(&error); (1usize, error) }
                         };
                         let boxed = Box::new(w(&message));
@@ -1332,12 +1408,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
                     render_batch_list();
                     refresh_batch_action_state();
                 }
+                ID_BATCH_BACKUP_ONLY => {
+                    reset_batch_result();
+                    if batch_backup_only_checked() { SendMessageW(BATCH_FORCE_CHECK, BM_SETCHECK, BST_UNCHECKED as WPARAM, 0); }
+                    render_batch_list();
+                    refresh_batch_action_state();
+                }
+                ID_BATCH_DELETE_BACKUPS => { reset_batch_result(); refresh_batch_action_state(); }
                 ID_BATCH_FORCE_HELP => show_force_help(hwnd),
                 ID_BATCH_CLI_HELP => show_cli_help(hwnd),
                 ID_BATCH_INSTALL => {
-                    refresh_batch_patch();
+                    let backup_only = batch_backup_only_checked();
+                    if !backup_only { refresh_batch_patch(); }
                     sync_batch_selection_from_list();
-                    if !BATCH_PATCH_VALID {
+                    if !backup_only && !BATCH_PATCH_VALID {
                         show_app_dialog(hwnd, "Проверьте параметры", "Выберите корректный ZIP-архив обновления.", 3, false);
                         return 0;
                     }
@@ -1346,11 +1430,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
                         .map(|(index, item)| (index, item.target.clone()))
                         .collect();
                     if selected.is_empty() {
-                        show_app_dialog(hwnd, "Нет выбранных установок", "Выберите хотя бы одну установку Jupiter для обновления.", 3, false);
+                        show_app_dialog(hwnd, "Нет выбранных установок", if backup_only { "Выберите хотя бы одну установку Jupiter для резервного копирования." } else { "Выберите хотя бы одну установку Jupiter для обновления." }, 3, false);
                         return 0;
                     }
-                    let patch = PathBuf::from(text(BATCH_PATCH_EDIT).trim());
-                    let force = batch_force_checked();
+                    let patch = if backup_only { None } else { Some(PathBuf::from(text(BATCH_PATCH_EDIT).trim())) };
+                    let force = !backup_only && batch_force_checked();
+                    let delete_previous_backups = batch_delete_backups_checked();
                     for (index, item) in batch_items().iter_mut().enumerate() {
                         if item.selected {
                             item.status = "В очереди".to_string();
@@ -1373,21 +1458,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
                         let logger = Logger::new(exe_dir, Some(sink));
                         if let Some(warn) = logger.init_warning() { logger.warn(warn); }
                         logger.info(format!("JPatch2 {} запущен", env!("CARGO_PKG_VERSION")));
-                        logger.info("Режим: GUI / массовое обновление");
+                        logger.info(if backup_only { "Режим: GUI / массовый backup" } else { "Режим: GUI / массовое обновление" });
                         logger.info(format!("Лог запуска: {}", logger.path().display()));
                         let total = selected.len();
                         let mut success = 0usize;
                         let mut errors = 0usize;
                         for (position, (row_index, target)) in selected.into_iter().enumerate() {
                             let n = position + 1;
-                            post_batch_status(hwnd, row_index, 1, format!("Обновляется [{}/{}]", n, total));
+                            post_batch_status(hwnd, row_index, 1, format!(if backup_only { "Backup [{}/{}]" } else { "Обновляется [{}/{}]" }, n, total));
                             logger.info(format!("========== [{}/{}] {} ==========" , n, total, target.display()));
-                            let options = InstallOptions { target: target.clone(), patch: patch.clone(), force };
+                            let options = InstallOptions { target: target.clone(), patch: patch.clone(), force, backup_only, delete_previous_backups };
                             match updater::run_update(&options, &logger) {
                                 Ok(()) => {
                                     success += 1;
                                     logger.success(format!("[{}/{}] {}: успешно", n, total, target.display()));
-                                    post_batch_status(hwnd, row_index, 2, "Успешно".to_string());
+                                    post_batch_status(hwnd, row_index, 2, if backup_only { "Backup создан".to_string() } else { "Успешно".to_string() });
                                 }
                                 Err(error) => {
                                     errors += 1;
@@ -1396,7 +1481,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
                                 }
                             }
                         }
-                        let summary = format!("Массовое обновление завершено. Успешно: {}, ошибок: {}", success, errors);
+                        let operation = if backup_only { "Массовое резервное копирование" } else { "Массовое обновление" };
+                        let summary = format!("{} завершено. Успешно: {}, ошибок: {}", operation, success, errors);
                         if errors == 0 { logger.success(&summary); } else { logger.warn(&summary); }
                         let boxed = Box::new(w(&summary));
                         let ptr = Box::into_raw(boxed);
@@ -1416,6 +1502,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
         }
         WM_APP_DONE => {
             set_single_working_state(false);
+            let backup_only = backup_only_checked();
             let boxed = Box::from_raw(lparam as *mut Vec<u16>);
             let n = boxed.iter().position(|&v| v == 0).unwrap_or(boxed.len());
             let message = String::from_utf16_lossy(&boxed[..n]);
@@ -1423,15 +1510,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
                 refresh_target();
                 INSTALL_RESULT_KIND = 2;
                 ACTION_STATE_KIND = 1;
-                set_text(ACTION_STATUS, "Обновление установлено успешно");
+                set_text(ACTION_STATUS, if backup_only { "Резервная копия создана успешно" } else { "Обновление установлено успешно" });
                 redraw(INSTALL_BUTTON);
-                show_app_dialog(hwnd, "Обновление завершено", &message, 1, false);
+                show_app_dialog(hwnd, if backup_only { "Резервное копирование завершено" } else { "Обновление завершено" }, &message, 1, false);
             } else {
                 INSTALL_RESULT_KIND = 3;
                 ACTION_STATE_KIND = 3;
-                set_text(ACTION_STATUS, "Ошибка обновления.\r\nПодробности в логе.");
+                set_text(ACTION_STATUS, "Ошибка операции.\r\nПодробности в логе.");
                 redraw(INSTALL_BUTTON);
-                show_app_dialog(hwnd, "Ошибка обновления", &message, 2, true);
+                show_app_dialog(hwnd, "Ошибка операции", &message, 2, true);
             }
             0
         }
@@ -1460,19 +1547,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam:
                 BATCH_ACTION_STATE_KIND = 1;
                 set_text(BATCH_ACTION_STATUS, &message);
                 redraw(BATCH_INSTALL_BUTTON);
-                show_app_dialog(hwnd, "Массовое обновление завершено", &message, 1, false);
+                show_app_dialog(hwnd, if batch_backup_only_checked() { "Массовый backup завершён" } else { "Массовое обновление завершено" }, &message, 1, false);
             } else {
                 BATCH_RESULT_KIND = 3;
                 BATCH_ACTION_STATE_KIND = 3;
                 set_text(BATCH_ACTION_STATUS, &message);
                 redraw(BATCH_INSTALL_BUTTON);
-                show_app_dialog(hwnd, "Массовое обновление завершено с ошибками", &message, 2, true);
+                show_app_dialog(hwnd, if batch_backup_only_checked() { "Массовый backup завершён с ошибками" } else { "Массовое обновление завершено с ошибками" }, &message, 2, true);
             }
             0
         }
         WM_CLOSE => {
             if UPDATING {
-                show_app_dialog(hwnd, "Обновление выполняется", "Закрытие JPatch2 до завершения операции недоступно.", 3, false);
+                show_app_dialog(hwnd, "Операция выполняется", "Закрытие JPatch2 до завершения операции недоступно.", 3, false);
                 return 0;
             }
             DestroyWindow(hwnd);
@@ -1500,7 +1587,7 @@ pub fn run() -> Result<(), String> {
     unsafe {
         CURRENT_DPI = system_dpi();
         let instance: HINSTANCE = GetModuleHandleW(null());
-        let class = w("JPatch2MainWindowV220");
+        let class = w("JPatch2MainWindowV230");
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wndproc), cbClsExtra: 0, cbWndExtra: 0,
@@ -1512,7 +1599,7 @@ pub fn run() -> Result<(), String> {
         };
         if RegisterClassW(&wc) == 0 { return Err("Не удалось зарегистрировать класс окна".to_string()); }
         let client_w = scale_for_dpi(1020, CURRENT_DPI);
-        let client_h = scale_for_dpi(740, CURRENT_DPI);
+        let client_h = scale_for_dpi(780, CURRENT_DPI);
         let (width, height) = outer_size_for_client(client_w, client_h);
         let title = format!("JPatch2 {}", env!("CARGO_PKG_VERSION"));
         let (x, y) = centered_work_area_position(width, height);
@@ -1559,7 +1646,7 @@ mod tests {
     fn minimum_layout_does_not_overlap() {
         for dpi in [96u32, 120u32, 144u32] {
             let width = scale_for_dpi(900, dpi);
-            let height = scale_for_dpi(660, dpi);
+            let height = scale_for_dpi(700, dpi);
             let layout = layout_for_size(width, height, dpi);
             assert!(layout.top_left.right() < layout.action_card.x);
             assert!(layout.info_card.y >= layout.top_left.bottom());

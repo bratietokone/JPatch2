@@ -29,7 +29,26 @@ jobs:
 
       - name: Apply patch
         shell: pwsh
-        run: python scripts/apply_240.py
+        run: |
+          $readme = Get-Content README.md -Raw
+          $readme = $readme.Replace(
+            '- Процессы Jupiter и другие RDP-сессии закрываются только непосредственно перед изменением файлов патчем; в режиме «Только бэкап» они вообще не трогаются.',
+            '- Перед обычным обновлением завершаются процессы Jupiter и отключаются остальные RDP-сессии; в режиме «Только бэкап» процессы и RDP-сессии не трогаются.'
+          )
+          Set-Content README.md -Value $readme -Encoding utf8
+
+          python scripts/apply_240.py
+
+          $readme = Get-Content README.md -Raw
+          $readme = $readme.Replace(
+            '- При обычном обновлении backup создаётся и полностью проверяется **до** остановки процессов Jupiter и отключения других RDP-сессий.',
+            '- При обычном обновлении backup создаётся и полностью проверяется **до** адресной остановки процессов обновляемой установки Jupiter.'
+          )
+          $readme = $readme.Replace(
+            '5. только после успешного backup отключает другие RDP-сессии и завершает процессы Jupiter;',
+            '5. только после успешного backup завершает процессы, относящиеся к текущей папке `JUPITER`; RDP/RemoteApp-сессии целиком не завершает;'
+          )
+          Set-Content README.md -Value $readme -Encoding utf8
 
       - name: Format
         shell: pwsh

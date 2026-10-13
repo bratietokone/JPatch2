@@ -227,11 +227,13 @@ pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), Stri
         }
     }
 
+    logger.info("Создание и проверка резервной копии до остановки процессов Jupiter");
+    let _backup = create_and_verify_backup(&target, opt.delete_previous_backups, logger)?;
+    logger.info("Резервная копия проверена. Подготовка к установке патча");
+
     windows_util::disconnect_other_rdp_sessions(logger);
     windows_util::stop_jupiter_processes(logger)?;
     zip_util::check_rw_access(&target, logger)?;
-
-    let _backup = create_and_verify_backup(&target, opt.delete_previous_backups, logger)?;
 
     zip_util::extract_patch(patch, &target, logger)?;
 

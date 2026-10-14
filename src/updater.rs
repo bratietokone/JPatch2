@@ -199,11 +199,7 @@ fn validate_target_structure(target: &Path, logger: &Arc<Logger>) -> Result<(), 
     Ok(())
 }
 
-fn create_and_verify_backup(
-    target: &Path,
-    delete_previous: bool,
-    logger: &Arc<Logger>,
-) -> Result<PathBuf, String> {
+fn create_and_verify_backup_core(target: &Path, logger: &Arc<Logger>) -> Result<PathBuf, String> {
     let backup = zip_util::backup_path(target);
     zip_util::create_backup(target, &backup, logger)?;
     if let Err(e) = zip_util::verify_backup(&backup, logger) {
@@ -212,6 +208,15 @@ fn create_and_verify_backup(
             "Операция отменена: резервная копия не прошла обязательную проверку".to_string(),
         );
     }
+    Ok(backup)
+}
+
+fn create_and_verify_backup(
+    target: &Path,
+    delete_previous: bool,
+    logger: &Arc<Logger>,
+) -> Result<PathBuf, String> {
+    let backup = create_and_verify_backup_core(target, logger)?;
     if delete_previous {
         zip_util::delete_previous_backups(target, &backup, logger)?;
     }
@@ -333,8 +338,11 @@ fn run_update_attempt(
         logger.info("Создание нового backup пропущено");
     } else {
         logger.info("Создание и проверка резервной копии до остановки процессов Jupiter");
-        let backup = create_and_verify_backup(&target, opt.delete_previous_backups, logger)?;
-        retry_state.verified_backup = Some(backup);
+        let backup = create_and_verify_backup_core(&target, logger)?;
+        retry_state.verified_backup = Some(backup.clone());
+        if opt.delete_previous_backups {
+            zip_util::delete_previous_backups(&target, &backup, logger)?;
+        }
         logger.info("Резервная копия проверена. Подготовка к установке патча");
     }
 

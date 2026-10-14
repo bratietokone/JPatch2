@@ -213,6 +213,91 @@ fn is_known_jupiter_name(name: &str) -> bool {
     .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
+fn restart_manager_pids(details: &str) -> HashSet<u32> {
+    let mut result = HashSet::new();
+    let mut rest = details;
+    while let Some(index) = rest.find("PID ") {
+        let tail = &rest[index + 4..];
+        let digit_count = tail
+            .as_bytes()
+            .iter()
+            .take_while(|value| value.is_ascii_digit())
+            .count();
+        if digit_count == 0 {
+            rest = tail;
+            continue;
+        }
+        if let Ok(pid) = tail[..digit_count].parse::<u32>() {
+            result.insert(pid);
+        }
+        rest = &tail[digit_count..];
+    }
+    result
+}
+
+fn restart_manager_target_pids(processes: &[ProcessInfo], target: &Path) -> HashSet<u32> {
+    let current_pid = unsafe { GetCurrentProcessId() };
+    let unknown_names: HashSet<String> = processes
+        .iter()
+        .filter(|process| process.pid != current_pid)
+        .filter(|process| process.path.is_none() && is_known_jupiter_name(&process.name))
+        .map(|process| process.name.to_lowercase())
+        .collect();
+
+    if unknown_names.is_empty() {
+        return HashSet::new();
+    }
+
+    let by_pid: HashMap<u32, &ProcessInfo> = processes.iter().map(|p| (p.pid, p)).collect();
+    let mut result = HashSet::new();
+
+    for process_name in unknown_names {
+        // Known Jupiter executables normally live in BIN. The root candidate is kept for
+        // installations where a helper executable was placed directly in JUPITER.
+        let mut resources = vec![
+            target.join("BIN").join(&process_name),
+            target.join(&process_name),
+        ];
+        resources.sort();
+        resources.dedup();
+
+        for resource in resources {
+            if !resource.is_file() {
+                continue;
+            }
+            let Some(details) = locking_processes_text(&resource) else {
+                continue;
+            };
+            for pid in restart_manager_pids(&details) {
+                if pid == current_pid {
+                    continue;
+                }
+                let Some(process) = by_pid.get(&pid) else {
+                    continue;
+                };
+                // Never turn the fallback into a name-wide kill. The PID must be returned by
+                // Restart Manager for the exact executable file and Toolhelp must report the
+                // expected executable name. Readable paths continue to use the normal path rule.
+                if process.path.is_none() && process.name.eq_ignore_ascii_case(&process_name) {
+                    result.insert(pid);
+                }
+            }
+        }
+    }
+
+    result
+}
+
+fn target_pid_sets(processes: &[ProcessInfo], target: &Path) -> (HashSet<u32>, HashSet<u32>) {
+    let direct = direct_target_pids(processes, target);
+    let mut restart_manager = restart_manager_target_pids(processes, target);
+    restart_manager.retain(|pid| !direct.contains(pid));
+
+    let mut all = direct;
+    all.extend(restart_manager.iter().copied());
+    (all, restart_manager)
+}
+
 fn direct_target_pids(processes: &[ProcessInfo], target: &Path) -> HashSet<u32> {
     let current_pid = unsafe { GetCurrentProcessId() };
     processes
@@ -314,13 +399,26 @@ fn terminate_matching_once(
     guard: bool,
 ) -> Result<usize, String> {
     let processes = enumerate_processes()?;
-    let direct = direct_target_pids(&processes, target);
+    let (direct, restart_manager) = target_pid_sets(&processes, target);
     if direct.is_empty() {
         return Ok(0);
     }
 
     let by_pid: HashMap<u32, &ProcessInfo> = processes.iter().map(|p| (p.pid, p)).collect();
     let chp_pids = related_chp_pids(&processes, &direct);
+    let prefix = if guard { "Guard: " } else { "" };
+
+    let mut rm_sorted: Vec<u32> = restart_manager.iter().copied().collect();
+    rm_sorted.sort_unstable();
+    for pid in &rm_sorted {
+        if let Some(process) = by_pid.get(pid) {
+            logger.info(format!(
+                "{}Restart Manager подтвердил принадлежность процесса текущему Jupiter: {}",
+                prefix,
+                process_label(process)
+            ));
+        }
+    }
 
     let mut chp_sorted: Vec<u32> = chp_pids.iter().copied().collect();
     chp_sorted.sort_unstable();
@@ -330,7 +428,6 @@ fn terminate_matching_once(
         }
     }
 
-    let prefix = if guard { "Guard: " } else { "" };
     let mut direct_sorted: Vec<u32> = direct.iter().copied().collect();
     direct_sorted.sort_unstable();
     for pid in direct_sorted {
@@ -338,7 +435,26 @@ fn terminate_matching_once(
             continue;
         }
         if let Some(process) = by_pid.get(&pid) {
-            if terminate_pid(pid) {
+            if restart_manager.contains(&pid) {
+                match hidden("taskkill.exe")
+                    .args(["/F", "/PID", &pid.to_string()])
+                    .output()
+                {
+                    Ok(output) if output.status.success() => logger.info(format!(
+                        "{}остановлен через taskkill процесс текущего Jupiter: {}",
+                        prefix,
+                        process_label(process)
+                    )),
+                    Ok(_) => logger.warn(format!(
+                        "{}taskkill не подтвердил остановку PID {}. Состояние будет проверено повторно",
+                        prefix, pid
+                    )),
+                    Err(error) => logger.warn(format!(
+                        "{}не удалось выполнить taskkill для PID {}: {}",
+                        prefix, pid, error
+                    )),
+                }
+            } else if terminate_pid(pid) {
                 logger.info(format!(
                     "{}остановлен процесс текущего Jupiter: {}",
                     prefix,
@@ -353,7 +469,7 @@ fn terminate_matching_once(
 
 fn remaining_target_processes(target: &Path) -> Result<Vec<ProcessInfo>, String> {
     let processes = enumerate_processes()?;
-    let direct = direct_target_pids(&processes, target);
+    let (direct, _) = target_pid_sets(&processes, target);
     Ok(processes
         .into_iter()
         .filter(|process| direct.contains(&process.pid))
@@ -374,7 +490,7 @@ pub fn stop_jupiter_processes_for_target(
     for process in &first_snapshot {
         if process.path.is_none() && is_known_jupiter_name(&process.name) {
             logger.warn(format!(
-                "Не удалось определить путь процесса {} PID {} (Session {:?}); по одному имени процесс завершаться не будет",
+                "Не удалось определить путь процесса {} PID {} (Session {:?}); будет выполнена проверка Restart Manager по точному EXE текущего Jupiter",
                 process.name, process.pid, process.session_id
             ));
         }
@@ -639,5 +755,15 @@ mod tests {
         assert!(direct.contains(&102));
         let chp = related_chp_pids(&processes, &direct);
         assert!(chp.contains(&100));
+    }
+
+    #[test]
+    fn restart_manager_pid_parser_extracts_multiple_pids() {
+        let pids = restart_manager_pids(
+            "domino8.exe (PID 18488, Session 8); domino8.exe (PID 20276, Session 12)",
+        );
+        assert_eq!(pids.len(), 2);
+        assert!(pids.contains(&18488));
+        assert!(pids.contains(&20276));
     }
 }

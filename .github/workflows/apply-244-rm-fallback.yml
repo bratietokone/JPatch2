@@ -1,0 +1,63 @@
+name: Apply JPatch2 2.4.4 RDP process fallback
+
+permissions:
+  contents: write
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'scripts/apply_244_rm_fallback.py'
+      - '.github/workflows/apply-244-rm-fallback.yml'
+
+jobs:
+  patch:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust 1.76.0
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.76.0
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt
+
+      - name: Apply patch
+        shell: pwsh
+        run: python scripts/apply_244_rm_fallback.py
+
+      - name: Format
+        shell: pwsh
+        run: cargo fmt --all
+
+      - name: Test
+        shell: pwsh
+        run: cargo test --release --target x86_64-pc-windows-msvc
+
+      - name: Build
+        shell: pwsh
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Verify standalone runtime
+        shell: pwsh
+        run: |
+          python -c "import pathlib,sys; data=pathlib.Path(r'target\x86_64-pc-windows-msvc\release\JPatch2.exe').read_bytes().lower(); banned=[b'processprng',b'vcruntime140.dll',b'vcruntime140_1.dll',b'msvcp140.dll',b'msvcp140_1.dll',b'msvcp140_2.dll']; hits=[x.decode('ascii') for x in banned if x in data]; print('hits:', hits); sys.exit(1 if hits else 0)"
+          if ($LASTEXITCODE -ne 0) { throw "Standalone runtime verification failed" }
+
+      - name: Commit changes
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml Cargo.lock build.rs src/windows_util.rs README.md CHANGELOG.md
+          if (git diff --cached --quiet) {
+            Write-Host "No changes to commit"
+            exit 0
+          }
+          git commit -m "Add JPatch2 2.4.4 RDP process fallback"
+          git push origin HEAD:main

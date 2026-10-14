@@ -235,6 +235,95 @@ fn restart_manager_pids(details: &str) -> HashSet<u32> {
     result
 }
 
+fn confirmed_known_blocker_pids(
+    processes: &[ProcessInfo],
+    blocking_pids: &HashSet<u32>,
+    current_pid: u32,
+) -> Vec<u32> {
+    let mut result = processes
+        .iter()
+        .filter(|process| process.pid != current_pid)
+        .filter(|process| blocking_pids.contains(&process.pid))
+        .filter(|process| is_known_jupiter_name(&process.name))
+        .map(|process| process.pid)
+        .collect::<Vec<_>>();
+    result.sort_unstable();
+    result.dedup();
+    result
+}
+
+pub fn force_kill_locking_jupiter_processes(
+    path: &Path,
+    logger: &Arc<Logger>,
+) -> Result<usize, String> {
+    let Some(details) = locking_processes_text(path) else {
+        logger.warn(format!(
+            "Restart Manager не вернул блокирующие процессы для {}",
+            path.display()
+        ));
+        return Ok(0);
+    };
+
+    let blocking_pids = restart_manager_pids(&details);
+    if blocking_pids.is_empty() {
+        logger.warn(format!(
+            "Restart Manager не вернул PID блокировщиков для {}",
+            path.display()
+        ));
+        return Ok(0);
+    }
+
+    let processes = enumerate_processes()?;
+    let current_pid = unsafe { GetCurrentProcessId() };
+    let confirmed = confirmed_known_blocker_pids(&processes, &blocking_pids, current_pid);
+    if confirmed.is_empty() {
+        logger.warn(format!(
+            "Файл {} остаётся занят, но среди подтверждённых Restart Manager PID нет известных процессов Jupiter; принудительное завершение не выполняется",
+            path.display()
+        ));
+        return Ok(0);
+    }
+
+    let by_pid: HashMap<u32, &ProcessInfo> = processes.iter().map(|p| (p.pid, p)).collect();
+    let mut stopped = 0usize;
+    for pid in confirmed {
+        let Some(process) = by_pid.get(&pid) else {
+            continue;
+        };
+        logger.warn(format!(
+            "После 3 неудачных попыток Restart Manager подтвердил блокировку файла {} процессом {}. Выполняется принудительное завершение через taskkill",
+            path.display(),
+            process_label(process)
+        ));
+
+        let mut command = hidden("taskkill.exe");
+        command.arg("/F");
+        if is_chp(process) {
+            command.arg("/T");
+        }
+        command.args(["/PID", &pid.to_string()]);
+        match command.output() {
+            Ok(output) if output.status.success() => {
+                stopped += 1;
+                logger.info(format!(
+                    "Принудительно остановлен через taskkill блокирующий процесс: {}",
+                    process_label(process)
+                ));
+            }
+            Ok(_) => logger.warn(format!(
+                "taskkill не подтвердил остановку блокирующего PID {}. Доступ к файлу будет проверен повторно",
+                pid
+            )),
+            Err(error) => logger.warn(format!(
+                "Не удалось выполнить taskkill для блокирующего PID {}: {}",
+                pid, error
+            )),
+        }
+    }
+
+    Ok(stopped)
+}
+
 fn restart_manager_target_pids(processes: &[ProcessInfo], target: &Path) -> HashSet<u32> {
     let current_pid = unsafe { GetCurrentProcessId() };
     let unknown_names: HashSet<String> = processes
@@ -487,6 +576,10 @@ pub fn stop_jupiter_processes_for_target(
     logger.info("RDP/RemoteApp-сессии не завершаются");
 
     let first_snapshot = enumerate_processes()?;
+    let unknown_jupiter_processes = first_snapshot
+        .iter()
+        .filter(|process| process.path.is_none() && is_known_jupiter_name(&process.name))
+        .count();
     for process in &first_snapshot {
         if process.path.is_none() && is_known_jupiter_name(&process.name) {
             logger.warn(format!(
@@ -502,7 +595,14 @@ pub fn stop_jupiter_processes_for_target(
         let remaining = remaining_target_processes(target)?;
         if remaining.is_empty() {
             if found == 0 && attempt == 1 {
-                logger.info("Процессы текущей установки Jupiter не запущены");
+                if unknown_jupiter_processes > 0 {
+                    logger.warn(format!(
+                        "Процессы текущей установки по доступному полному пути не подтверждены. Обнаружено процессов Jupiter с недоступным путём: {}. Они будут дополнительно проверяться по блокировкам файлов патча",
+                        unknown_jupiter_processes
+                    ));
+                } else {
+                    logger.info("Процессы текущей установки Jupiter не запущены");
+                }
             } else {
                 logger.info("Процессы текущей установки Jupiter остановлены");
             }
@@ -765,5 +865,35 @@ mod tests {
         assert_eq!(pids.len(), 2);
         assert!(pids.contains(&18488));
         assert!(pids.contains(&20276));
+    }
+
+    #[test]
+    fn lock_fallback_selects_only_confirmed_known_jupiter_pids() {
+        let processes = vec![
+            ProcessInfo {
+                pid: 10,
+                parent_pid: 1,
+                name: "domino8.exe".into(),
+                path: None,
+                session_id: Some(100),
+            },
+            ProcessInfo {
+                pid: 11,
+                parent_pid: 1,
+                name: "notepad.exe".into(),
+                path: None,
+                session_id: Some(100),
+            },
+            ProcessInfo {
+                pid: 12,
+                parent_pid: 1,
+                name: "domino8.exe".into(),
+                path: None,
+                session_id: Some(101),
+            },
+        ];
+        let blocking = [10u32, 11u32].iter().copied().collect::<HashSet<_>>();
+        let selected = confirmed_known_blocker_pids(&processes, &blocking, 999);
+        assert_eq!(selected, vec![10]);
     }
 }

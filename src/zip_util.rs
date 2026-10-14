@@ -136,22 +136,66 @@ fn writable_error(path: &Path, error: &io::Error) -> String {
     )
 }
 
-fn check_existing_file_writable(path: &Path, logger: &Arc<Logger>) -> Result<(), String> {
-    clear_readonly(path, logger)?;
+fn try_open_existing_rw(path: &Path, attempts: usize) -> Result<(), io::Error> {
     let mut last_error = None;
-    for attempt in 1..=4 {
+    for attempt in 1..=attempts {
         match OpenOptions::new().read(true).write(true).open(path) {
             Ok(_) => return Ok(()),
             Err(error) => {
                 last_error = Some(error);
-                if attempt < 4 {
+                if attempt < attempts {
                     thread::sleep(StdDuration::from_millis(250));
                 }
             }
         }
     }
-    let error = last_error.expect("write access retry must capture an error");
-    Err(writable_error(path, &error))
+    Err(last_error.expect("write access retry must capture an error"))
+}
+
+fn is_sharing_violation(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(32)
+}
+
+fn force_release_after_retries(
+    path: &Path,
+    error: &io::Error,
+    logger: &Arc<Logger>,
+) -> Result<bool, String> {
+    if !is_sharing_violation(error) {
+        return Ok(false);
+    }
+    logger.warn(format!(
+        "3 попытки получить доступ к {} не увенчались успехом. Выполняется проверка блокировщиков через Restart Manager и принудительный taskkill подтверждённых процессов Jupiter",
+        path.display()
+    ));
+    let stopped = windows_util::force_kill_locking_jupiter_processes(path, logger)?;
+    if stopped == 0 {
+        return Ok(false);
+    }
+    thread::sleep(StdDuration::from_millis(250));
+    Ok(true)
+}
+
+fn check_existing_file_writable(path: &Path, logger: &Arc<Logger>) -> Result<(), String> {
+    clear_readonly(path, logger)?;
+    match try_open_existing_rw(path, 3) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            if force_release_after_retries(path, &error, logger)? {
+                match try_open_existing_rw(path, 3) {
+                    Ok(()) => {
+                        logger.info(format!(
+                            "Доступ к файлу восстановлен после taskkill: {}",
+                            path.display()
+                        ));
+                        return Ok(());
+                    }
+                    Err(after_taskkill) => return Err(writable_error(path, &after_taskkill)),
+                }
+            }
+            Err(writable_error(path, &error))
+        }
+    }
 }
 
 fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {
@@ -257,29 +301,56 @@ pub fn check_patch_write_access(
     Ok(())
 }
 
-fn create_patch_file(path: &Path, logger: &Arc<Logger>) -> Result<File, String> {
-    if path.exists() && path.is_file() {
-        clear_readonly(path, logger)?;
-    }
+fn try_create_patch_file(path: &Path, attempts: usize) -> Result<File, io::Error> {
     let mut last_error = None;
-    for attempt in 1..=4 {
+    for attempt in 1..=attempts {
         match File::create(path) {
             Ok(file) => return Ok(file),
             Err(error) => {
                 last_error = Some(error);
-                if attempt < 4 {
+                if attempt < attempts {
                     thread::sleep(StdDuration::from_millis(250));
                 }
             }
         }
     }
-    let error = last_error.expect("create retry must capture an error");
-    Err(format!(
-        "Не удалось создать/заменить файл {}: {}{}",
-        path.display(),
-        error,
-        lock_suffix(path)
-    ))
+    Err(last_error.expect("create retry must capture an error"))
+}
+
+fn create_patch_file(path: &Path, logger: &Arc<Logger>) -> Result<File, String> {
+    if path.exists() && path.is_file() {
+        clear_readonly(path, logger)?;
+    }
+    match try_create_patch_file(path, 3) {
+        Ok(file) => Ok(file),
+        Err(error) => {
+            if force_release_after_retries(path, &error, logger)? {
+                match try_create_patch_file(path, 3) {
+                    Ok(file) => {
+                        logger.info(format!(
+                            "Файл успешно открыт для замены после taskkill: {}",
+                            path.display()
+                        ));
+                        return Ok(file);
+                    }
+                    Err(after_taskkill) => {
+                        return Err(format!(
+                            "Не удалось создать/заменить файл {} после taskkill: {}{}",
+                            path.display(),
+                            after_taskkill,
+                            lock_suffix(path)
+                        ));
+                    }
+                }
+            }
+            Err(format!(
+                "Не удалось создать/заменить файл {}: {}{}",
+                path.display(),
+                error,
+                lock_suffix(path)
+            ))
+        }
+    }
 }
 
 pub fn backup_path(target: &Path) -> PathBuf {

@@ -2149,6 +2149,24 @@ unsafe extern "system" fn dialog_wndproc(
     }
 }
 
+unsafe fn ask_install_retry(hwnd: HWND, error: &str, backup_verified: bool) -> bool {
+    let backup_note = if backup_verified {
+        "Резервная копия уже создана и успешно проверена. При повторной попытке новый backup создаваться не будет."
+    } else {
+        "Резервная копия ещё не была успешно проверена. При повторной попытке этап создания backup будет выполнен заново."
+    };
+    let message = format!(
+        "Установка завершилась ошибкой:\n\n{}\n\n{}\n\nПовторить попытку установки?",
+        error, backup_note
+    );
+    MessageBoxW(
+        hwnd,
+        w(&message).as_ptr(),
+        w("JPatch2 — ошибка установки").as_ptr(),
+        MB_RETRYCANCEL | MB_ICONWARNING | MB_DEFBUTTON1,
+    ) == IDRETRY
+}
+
 unsafe fn show_force_help(hwnd: HWND) {
     show_app_dialog(
         hwnd,
@@ -2552,7 +2570,17 @@ unsafe extern "system" fn wndproc(
                             backup_only,
                             delete_previous_backups,
                         };
-                        let result = updater::run_update(&options, &logger);
+                        let result = if backup_only {
+                            updater::run_update(&options, &logger)
+                        } else {
+                            updater::run_update_with_retry(
+                                &options,
+                                &logger,
+                                |error, backup_verified| unsafe {
+                                    ask_install_retry(hwnd, error, backup_verified)
+                                },
+                            )
+                        };
                         let (code, message) = match result {
                             Ok(()) => (
                                 0usize,
@@ -2732,7 +2760,18 @@ unsafe extern "system" fn wndproc(
                                 backup_only,
                                 delete_previous_backups,
                             };
-                            match updater::run_update(&options, &logger) {
+                            let result = if backup_only {
+                                updater::run_update(&options, &logger)
+                            } else {
+                                updater::run_update_with_retry(
+                                    &options,
+                                    &logger,
+                                    |error, backup_verified| unsafe {
+                                        ask_install_retry(hwnd, error, backup_verified)
+                                    },
+                                )
+                            };
+                            match result {
                                 Ok(()) => {
                                     success += 1;
                                     logger.success(format!(

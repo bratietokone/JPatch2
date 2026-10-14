@@ -16,6 +16,11 @@ pub struct InstallOptions {
     pub delete_previous_backups: bool,
 }
 
+#[derive(Debug, Default)]
+struct RetryState {
+    verified_backup: Option<PathBuf>,
+}
+
 #[derive(Debug, Clone)]
 pub struct TargetInfo {
     pub target: PathBuf,
@@ -213,7 +218,11 @@ fn create_and_verify_backup(
     Ok(backup)
 }
 
-pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), String> {
+fn run_update_attempt(
+    opt: &InstallOptions,
+    logger: &Arc<Logger>,
+    retry_state: &mut RetryState,
+) -> Result<(), String> {
     logger.info(format!(
         "JPatch2 {}: начало операции",
         env!("CARGO_PKG_VERSION")
@@ -316,9 +325,18 @@ pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), Stri
         }
     }
 
-    logger.info("Создание и проверка резервной копии до остановки процессов Jupiter");
-    let _backup = create_and_verify_backup(&target, opt.delete_previous_backups, logger)?;
-    logger.info("Резервная копия проверена. Подготовка к установке патча");
+    if let Some(backup) = retry_state.verified_backup.as_ref() {
+        logger.info(format!(
+            "Повторная попытка: используется ранее созданная и проверенная резервная копия: {}",
+            backup.display()
+        ));
+        logger.info("Создание нового backup пропущено");
+    } else {
+        logger.info("Создание и проверка резервной копии до остановки процессов Jupiter");
+        let backup = create_and_verify_backup(&target, opt.delete_previous_backups, logger)?;
+        retry_state.verified_backup = Some(backup);
+        logger.info("Резервная копия проверена. Подготовка к установке патча");
+    }
 
     windows_util::stop_jupiter_processes_for_target(&target, logger)?;
     let process_guard = windows_util::ProcessGuard::start(&target, logger)?;
@@ -348,4 +366,52 @@ pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), Stri
 
     logger.success("Обновление Jupiter завершено успешно");
     Ok(())
+}
+
+pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), String> {
+    let mut retry_state = RetryState::default();
+    run_update_attempt(opt, logger, &mut retry_state)
+}
+
+pub fn run_update_with_retry<F>(
+    opt: &InstallOptions,
+    logger: &Arc<Logger>,
+    mut ask_retry: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str, bool) -> bool,
+{
+    let mut retry_state = RetryState::default();
+    let mut attempt = 1usize;
+    loop {
+        match run_update_attempt(opt, logger, &mut retry_state) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                if opt.backup_only {
+                    return Err(error);
+                }
+                let backup_verified = retry_state.verified_backup.is_some();
+                logger.error(format!(
+                    "Попытка установки {} завершилась ошибкой: {}",
+                    attempt, error
+                ));
+                if !ask_retry(&error, backup_verified) {
+                    logger.info("Повторная попытка установки отклонена пользователем");
+                    return Err(error);
+                }
+                attempt += 1;
+                if backup_verified {
+                    logger.warn(format!(
+                        "Повторная попытка установки {}: новый backup создаваться не будет, используется ранее проверенная резервная копия",
+                        attempt
+                    ));
+                } else {
+                    logger.warn(format!(
+                        "Повторная попытка установки {}: backup ещё не был успешно проверен, этап резервного копирования будет выполнен заново",
+                        attempt
+                    ));
+                }
+            }
+        }
+    }
 }

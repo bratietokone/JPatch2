@@ -28,7 +28,12 @@ use winapi::um::winnt::{FILE_SHARE_READ, FILE_SHARE_WRITE, GENERIC_READ, GENERIC
 
 const CP_UTF8: u32 = 65001;
 
-fn w(s: &str) -> Vec<u16> { OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect() }
+fn w(s: &str) -> Vec<u16> {
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
 
 fn attach_console() {
     unsafe {
@@ -107,12 +112,16 @@ fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
             "--target" => {
                 i += 1;
                 target = args.get(i).map(PathBuf::from);
-                if target.is_none() { return Err("После --target требуется путь".into()); }
+                if target.is_none() {
+                    return Err("После --target требуется путь".into());
+                }
             }
             "--patch" => {
                 i += 1;
                 patch = args.get(i).map(PathBuf::from);
-                if patch.is_none() { return Err("После --patch требуется путь".into()); }
+                if patch.is_none() {
+                    return Err("После --patch требуется путь".into());
+                }
             }
             "--force" => force = true,
             "--all" => all = true,
@@ -140,13 +149,21 @@ fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
         if target.is_some() {
             return Err("Параметры --all и --target нельзя использовать одновременно".into());
         }
-        CliMode::Batch { patch, force, assume_yes, backup_only, delete_previous_backups }
+        CliMode::Batch {
+            patch,
+            force,
+            assume_yes,
+            backup_only,
+            delete_previous_backups,
+        }
     } else {
         if assume_yes {
             return Err("Параметр --y используется только вместе с --all".into());
         }
         CliMode::Single(InstallOptions {
-            target: target.ok_or_else(|| "Не указан --target (или используйте --all для массового режима)".to_string())?,
+            target: target.ok_or_else(|| {
+                "Не указан --target (или используйте --all для массового режима)".to_string()
+            })?,
             patch,
             force,
             backup_only,
@@ -158,12 +175,34 @@ fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
 }
 
 fn confirm_batch(backup_only: bool, delete_previous_backups: bool) -> bool {
-    let action = if backup_only { "массовое создание резервных копий" } else { "массовое обновление" };
+    let action = if backup_only {
+        "массовое создание резервных копий"
+    } else {
+        "массовое обновление"
+    };
     println!("\nОперация: {}", action);
     if delete_previous_backups {
         println!("После успешной проверки нового backup предыдущие backup JPatch2 будут удалены.");
     }
     print!("Запустить операцию для найденных установок? [y/N]: ");
+    let _ = io::stdout().flush();
+    let mut answer = String::new();
+    if io::stdin().read_line(&mut answer).is_err() {
+        return false;
+    }
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+fn confirm_retry(error: &str, backup_verified: bool) -> bool {
+    eprintln!("\nОшибка установки: {}", error);
+    if backup_verified {
+        println!(
+            "Резервная копия уже успешно проверена. При повторе новый backup создаваться не будет."
+        );
+    } else {
+        println!("Резервная копия ещё не была успешно проверена. При повторе backup будет создан заново.");
+    }
+    print!("Повторить попытку установки? [y/N]: ");
     let _ = io::stdout().flush();
     let mut answer = String::new();
     if io::stdin().read_line(&mut answer).is_err() {
@@ -185,7 +224,9 @@ fn make_logger() -> Arc<Logger> {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("JPatch2.exe"));
     let exe_dir = exe.parent().unwrap_or_else(|| std::path::Path::new("."));
     let logger = Logger::new(exe_dir, Some(sink));
-    if let Some(warn) = logger.init_warning() { logger.warn(warn); }
+    if let Some(warn) = logger.init_warning() {
+        logger.warn(warn);
+    }
     logger.info(format!("JPatch2 {} запущен", env!("CARGO_PKG_VERSION")));
     logger.info("Режим: CLI");
     logger.info(format!("Лог запуска: {}", logger.path().display()));
@@ -194,7 +235,12 @@ fn make_logger() -> Arc<Logger> {
 }
 
 fn run_single_cli(opt: &InstallOptions, logger: &Arc<Logger>) -> i32 {
-    match updater::run_update(opt, logger) {
+    let result = if opt.backup_only {
+        updater::run_update(opt, logger)
+    } else {
+        updater::run_update_with_retry(opt, logger, confirm_retry)
+    };
+    match result {
         Ok(()) => 0,
         Err(e) => {
             logger.error(&e);
@@ -225,9 +271,22 @@ fn run_batch_cli(
         println!("  {}. {}", index + 1, target.display());
     }
 
-    logger.info(format!("Массовый режим: найдено установок {}", installations.len()));
-    logger.info(format!("Операция: {}", if backup_only { "только резервная копия" } else { "обновление" }));
-    logger.info(format!("Удаление предыдущих backup: {}", if delete_previous_backups { "ON" } else { "OFF" }));
+    logger.info(format!(
+        "Массовый режим: найдено установок {}",
+        installations.len()
+    ));
+    logger.info(format!(
+        "Операция: {}",
+        if backup_only {
+            "только резервная копия"
+        } else {
+            "обновление"
+        }
+    ));
+    logger.info(format!(
+        "Удаление предыдущих backup: {}",
+        if delete_previous_backups { "ON" } else { "OFF" }
+    ));
     for target in &installations {
         logger.info(format!("Найдена установка: {}", target.display()));
     }
@@ -244,7 +303,12 @@ fn run_batch_cli(
 
     for (index, target) in installations.into_iter().enumerate() {
         let n = index + 1;
-        logger.info(format!("========== [{}/{}] {} ==========" , n, total, target.display()));
+        logger.info(format!(
+            "========== [{}/{}] {} ==========",
+            n,
+            total,
+            target.display()
+        ));
         println!("\n[{}/{}] {}", n, total, target.display());
         let opt = InstallOptions {
             target: target.clone(),
@@ -253,7 +317,12 @@ fn run_batch_cli(
             backup_only,
             delete_previous_backups,
         };
-        match updater::run_update(&opt, logger) {
+        let result = if backup_only {
+            updater::run_update(&opt, logger)
+        } else {
+            updater::run_update_with_retry(&opt, logger, confirm_retry)
+        };
+        match result {
             Ok(()) => {
                 success += 1;
                 logger.success(format!("[{}/{}] {}: успешно", n, total, target.display()));
@@ -266,11 +335,26 @@ fn run_batch_cli(
         }
     }
 
-    let operation = if backup_only { "Массовое резервное копирование" } else { "Массовое обновление" };
-    let summary = format!("{} завершено. Успешно: {}, ошибок: {}", operation, success, errors);
-    if errors == 0 { logger.success(&summary); } else { logger.warn(&summary); }
+    let operation = if backup_only {
+        "Массовое резервное копирование"
+    } else {
+        "Массовое обновление"
+    };
+    let summary = format!(
+        "{} завершено. Успешно: {}, ошибок: {}",
+        operation, success, errors
+    );
+    if errors == 0 {
+        logger.success(&summary);
+    } else {
+        logger.warn(&summary);
+    }
     println!("\n{}", summary);
-    if errors == 0 { 0 } else { 10 }
+    if errors == 0 {
+        0
+    } else {
+        10
+    }
 }
 
 fn main() {
@@ -306,9 +390,20 @@ fn main() {
     let logger = make_logger();
     let exit_code = match cli.mode {
         CliMode::Single(opt) => run_single_cli(&opt, &logger),
-        CliMode::Batch { patch, force, assume_yes, backup_only, delete_previous_backups } => {
-            run_batch_cli(patch, force, assume_yes, backup_only, delete_previous_backups, &logger)
-        }
+        CliMode::Batch {
+            patch,
+            force,
+            assume_yes,
+            backup_only,
+            delete_previous_backups,
+        } => run_batch_cli(
+            patch,
+            force,
+            assume_yes,
+            backup_only,
+            delete_previous_backups,
+            &logger,
+        ),
     };
 
     if !cli.silent {

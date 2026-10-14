@@ -58,15 +58,14 @@ jobs:
         shell: pwsh
         run: cargo build --release --target x86_64-pc-windows-msvc
 
-      - name: Verify legacy Windows imports
+      - name: Verify standalone legacy Windows imports
         shell: pwsh
         run: |
           $exe = "target\x86_64-pc-windows-msvc\release\JPatch2.exe"
-          python -c "import pathlib,sys; data=pathlib.Path(r'$exe').read_bytes(); sys.exit(1 if b'ProcessPrng' in data else 0)"
+          python -c "import pathlib,sys; data=pathlib.Path(r'$exe').read_bytes().lower(); banned=[b'processprng',b'vcruntime140.dll',b'vcruntime140_1.dll',b'msvcp140.dll',b'msvcp140_1.dll',b'msvcp140_2.dll']; hits=[x.decode('ascii') for x in banned if x in data]; print('Forbidden runtime/import markers: ' + ', '.join(hits) if hits else 'Standalone legacy Windows import check: OK'); sys.exit(1 if hits else 0)"
           if ($LASTEXITCODE -ne 0) {
-            throw "Несовместимый импорт ProcessPrng обнаружен в JPatch2.exe"
+            throw "JPatch2.exe содержит несовместимый импорт или внешнюю зависимость MSVC Runtime"
           }
-          Write-Host "Legacy Windows import check: ProcessPrng not found"
 
       - name: Prepare artifact
         shell: pwsh

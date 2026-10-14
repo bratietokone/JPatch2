@@ -46,15 +46,7 @@ jobs:
       - name: Verify standalone runtime
         shell: pwsh
         run: |
-          @'
-import pathlib, sys
-path = pathlib.Path(r"target\x86_64-pc-windows-msvc\release\JPatch2.exe")
-data = path.read_bytes().lower()
-banned = [b"processprng", b"vcruntime140.dll", b"vcruntime140_1.dll", b"msvcp140.dll", b"msvcp140_1.dll", b"msvcp140_2.dll"]
-hits = [x.decode("ascii") for x in banned if x in data]
-print("hits:", hits)
-sys.exit(1 if hits else 0)
-'@ | python -
+          python -c "import pathlib,sys; data=pathlib.Path(r'target\x86_64-pc-windows-msvc\release\JPatch2.exe').read_bytes().lower(); banned=[b'processprng',b'vcruntime140.dll',b'vcruntime140_1.dll',b'msvcp140.dll',b'msvcp140_1.dll',b'msvcp140_2.dll']; hits=[x.decode('ascii') for x in banned if x in data]; print('hits:', hits); sys.exit(1 if hits else 0)"
           if ($LASTEXITCODE -ne 0) { throw "Standalone runtime verification failed" }
 
       - name: Commit changes

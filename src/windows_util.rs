@@ -470,6 +470,124 @@ impl ProcessGuard {
     }
 }
 
+const RM_SESSION_KEY_LEN: usize = 32;
+const CCH_RM_MAX_APP_NAME: usize = 255;
+const CCH_RM_MAX_SVC_NAME: usize = 63;
+const ERROR_MORE_DATA_LOCAL: u32 = 234;
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct RmUniqueProcess {
+    process_id: u32,
+    process_start_time_low: u32,
+    process_start_time_high: u32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct RmProcessInfo {
+    process: RmUniqueProcess,
+    app_name: [u16; CCH_RM_MAX_APP_NAME + 1],
+    service_short_name: [u16; CCH_RM_MAX_SVC_NAME + 1],
+    application_type: i32,
+    app_status: u32,
+    ts_session_id: u32,
+    restartable: i32,
+}
+
+#[link(name = "rstrtmgr")]
+extern "system" {
+    fn RmStartSession(session_handle: *mut u32, session_flags: u32, session_key: *mut u16) -> u32;
+    fn RmRegisterResources(
+        session_handle: u32,
+        file_count: u32,
+        file_names: *const *const u16,
+        app_count: u32,
+        applications: *const RmUniqueProcess,
+        service_count: u32,
+        service_names: *const *const u16,
+    ) -> u32;
+    fn RmGetList(
+        session_handle: u32,
+        proc_info_needed: *mut u32,
+        proc_info: *mut u32,
+        affected_apps: *mut RmProcessInfo,
+        reboot_reasons: *mut u32,
+    ) -> u32;
+    fn RmEndSession(session_handle: u32) -> u32;
+}
+
+pub fn locking_processes_text(path: &Path) -> Option<String> {
+    if !path.exists() {
+        return None;
+    }
+
+    unsafe {
+        let mut session = 0u32;
+        let mut key = [0u16; RM_SESSION_KEY_LEN + 1];
+        if RmStartSession(&mut session, 0, key.as_mut_ptr()) != 0 {
+            return None;
+        }
+
+        let path_w = wide(path.as_os_str());
+        let file_ptrs = [path_w.as_ptr()];
+        let register =
+            RmRegisterResources(session, 1, file_ptrs.as_ptr(), 0, null_mut(), 0, null_mut());
+        if register != 0 {
+            let _ = RmEndSession(session);
+            return None;
+        }
+
+        let mut needed = 0u32;
+        let mut count = 0u32;
+        let mut reasons = 0u32;
+        let first = RmGetList(session, &mut needed, &mut count, null_mut(), &mut reasons);
+        if first != ERROR_MORE_DATA_LOCAL || needed == 0 {
+            let _ = RmEndSession(session);
+            return None;
+        }
+
+        let empty: RmProcessInfo = zeroed();
+        let mut processes = vec![empty; needed as usize];
+        count = needed;
+        let second = RmGetList(
+            session,
+            &mut needed,
+            &mut count,
+            processes.as_mut_ptr(),
+            &mut reasons,
+        );
+        let _ = RmEndSession(session);
+        if second != 0 || count == 0 {
+            return None;
+        }
+
+        let details = processes
+            .iter()
+            .take(count as usize)
+            .map(|process| {
+                let app = utf16_z(&process.app_name);
+                let app = if app.trim().is_empty() {
+                    process_path(process.process.process_id)
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "неизвестный процесс".to_string())
+                } else {
+                    app
+                };
+                format!(
+                    "{} (PID {}, Session {})",
+                    app, process.process.process_id, process.ts_session_id
+                )
+            })
+            .collect::<Vec<_>>();
+        if details.is_empty() {
+            None
+        } else {
+            Some(details.join("; "))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

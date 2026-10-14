@@ -324,7 +324,7 @@ pub fn run_update(opt: &InstallOptions, logger: &Arc<Logger>) -> Result<(), Stri
     let process_guard = windows_util::ProcessGuard::start(&target, logger)?;
 
     let install_result = (|| -> Result<(), String> {
-        zip_util::check_rw_access(&target, logger)?;
+        zip_util::check_patch_write_access(patch, &target, logger)?;
         zip_util::extract_patch(patch, &target, logger)?;
 
         if can_write_last_update {

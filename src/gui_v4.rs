@@ -55,6 +55,7 @@ const ID_CLEAR_LOG: usize = 1008;
 const ID_CLI_HELP: usize = 1009;
 const ID_BACKUP_ONLY: usize = 1010;
 const ID_DELETE_BACKUPS: usize = 1011;
+const ID_NO_BACKUP: usize = 1012;
 
 const ID_BATCH_PATCH: usize = 1101;
 const ID_BATCH_PATCH_BROWSE: usize = 1102;
@@ -68,6 +69,7 @@ const ID_BATCH_FORCE_HELP: usize = 1109;
 const ID_BATCH_CLI_HELP: usize = 1110;
 const ID_BATCH_BACKUP_ONLY: usize = 1111;
 const ID_BATCH_DELETE_BACKUPS: usize = 1112;
+const ID_BATCH_NO_BACKUP: usize = 1113;
 
 const ID_DIALOG_OK: usize = 2001;
 const ID_DIALOG_LOG: usize = 2002;
@@ -91,6 +93,7 @@ static mut FORCE_HELP: HWND = null_mut();
 static mut CLI_HELP: HWND = null_mut();
 static mut BACKUP_ONLY_CHECK: HWND = null_mut();
 static mut DELETE_BACKUPS_CHECK: HWND = null_mut();
+static mut NO_BACKUP_CHECK: HWND = null_mut();
 static mut INSTALL_BUTTON: HWND = null_mut();
 static mut ACTION_STATUS: HWND = null_mut();
 static mut INFO_TITLE: HWND = null_mut();
@@ -125,6 +128,7 @@ static mut BATCH_FORCE_HELP: HWND = null_mut();
 static mut BATCH_CLI_HELP: HWND = null_mut();
 static mut BATCH_BACKUP_ONLY_CHECK: HWND = null_mut();
 static mut BATCH_DELETE_BACKUPS_CHECK: HWND = null_mut();
+static mut BATCH_NO_BACKUP_CHECK: HWND = null_mut();
 static mut BATCH_INSTALL_BUTTON: HWND = null_mut();
 static mut BATCH_ACTION_STATUS: HWND = null_mut();
 
@@ -542,6 +546,9 @@ unsafe fn backup_only_checked() -> bool {
 unsafe fn delete_backups_checked() -> bool {
     SendMessageW(DELETE_BACKUPS_CHECK, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
 }
+unsafe fn no_backup_checked() -> bool {
+    SendMessageW(NO_BACKUP_CHECK, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
+}
 unsafe fn batch_force_checked() -> bool {
     SendMessageW(BATCH_FORCE_CHECK, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
 }
@@ -550,6 +557,9 @@ unsafe fn batch_backup_only_checked() -> bool {
 }
 unsafe fn batch_delete_backups_checked() -> bool {
     SendMessageW(BATCH_DELETE_BACKUPS_CHECK, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
+}
+unsafe fn batch_no_backup_checked() -> bool {
+    SendMessageW(BATCH_NO_BACKUP_CHECK, BM_GETCHECK, 0, 0) == BST_CHECKED as isize
 }
 unsafe fn reset_install_result() {
     if !UPDATING {
@@ -580,10 +590,12 @@ unsafe fn refresh_action_state() {
         return;
     }
     let backup_only = backup_only_checked();
+    let no_backup = no_backup_checked();
     EnableWindow(PATCH_EDIT, if backup_only { 0 } else { 1 });
     EnableWindow(PATCH_BROWSE, if backup_only { 0 } else { 1 });
     EnableWindow(FORCE_CHECK, if backup_only { 0 } else { 1 });
     EnableWindow(FORCE_HELP, if backup_only { 0 } else { 1 });
+    EnableWindow(DELETE_BACKUPS_CHECK, if no_backup { 0 } else { 1 });
     set_text(
         INSTALL_BUTTON,
         if backup_only {
@@ -620,6 +632,9 @@ unsafe fn refresh_action_state() {
                 ACTION_STATUS,
                 "Установленный патч не определён.\r\nВключите принудительную установку.",
             );
+        } else if no_backup {
+            ACTION_STATE_KIND = 3;
+            set_text(ACTION_STATUS, "Готово к установке БЕЗ резервной копии");
         } else {
             ACTION_STATE_KIND = 1;
             set_text(ACTION_STATUS, "Готово к установке");
@@ -633,6 +648,7 @@ unsafe fn refresh_action_state() {
     redraw(ACTION_STATUS);
     redraw(INSTALL_BUTTON);
 }
+
 unsafe fn refresh_target() {
     let raw = text(TARGET_EDIT);
     if raw.trim().is_empty() {
@@ -790,10 +806,12 @@ unsafe fn refresh_batch_action_state() {
         return;
     }
     let backup_only = batch_backup_only_checked();
+    let no_backup = batch_no_backup_checked();
     EnableWindow(BATCH_PATCH_EDIT, if backup_only { 0 } else { 1 });
     EnableWindow(BATCH_PATCH_BROWSE, if backup_only { 0 } else { 1 });
     EnableWindow(BATCH_FORCE_CHECK, if backup_only { 0 } else { 1 });
     EnableWindow(BATCH_FORCE_HELP, if backup_only { 0 } else { 1 });
+    EnableWindow(BATCH_DELETE_BACKUPS_CHECK, if no_backup { 0 } else { 1 });
     set_text(
         BATCH_INSTALL_BUTTON,
         if backup_only {
@@ -853,6 +871,12 @@ unsafe fn refresh_batch_action_state() {
                     "Выбрано: {} из {}. Для части установок\r\nнужна принудительная установка.",
                     selected, total
                 ),
+            );
+        } else if no_backup {
+            BATCH_ACTION_STATE_KIND = 3;
+            set_text(
+                BATCH_ACTION_STATUS,
+                &format!("Готово БЕЗ backup. Выбрано: {} из {}.", selected, total),
             );
         } else {
             BATCH_ACTION_STATE_KIND = 1;
@@ -959,6 +983,7 @@ unsafe fn set_single_working_state(working: bool) {
         CLI_HELP,
         BACKUP_ONLY_CHECK,
         DELETE_BACKUPS_CHECK,
+        NO_BACKUP_CHECK,
         CLEAR_LOG_BUTTON,
         TAB_SINGLE_BUTTON,
         TAB_BATCH_BUTTON,
@@ -996,6 +1021,7 @@ unsafe fn set_batch_working_state(working: bool) {
         BATCH_CLI_HELP,
         BATCH_BACKUP_ONLY_CHECK,
         BATCH_DELETE_BACKUPS_CHECK,
+        BATCH_NO_BACKUP_CHECK,
         CLEAR_LOG_BUTTON,
         TAB_SINGLE_BUTTON,
         TAB_BATCH_BUTTON,
@@ -1155,34 +1181,43 @@ unsafe fn layout_controls(hwnd: HWND) {
         BACKUP_ONLY_CHECK,
         RectI {
             x: force_x,
-            y: action.y + s(73),
+            y: action.y + s(72),
             w: action.w - s(36),
-            h: s(24),
+            h: s(22),
+        },
+    );
+    move_window(
+        NO_BACKUP_CHECK,
+        RectI {
+            x: force_x,
+            y: action.y + s(96),
+            w: action.w - s(36),
+            h: s(22),
         },
     );
     move_window(
         DELETE_BACKUPS_CHECK,
         RectI {
             x: force_x,
-            y: action.y + s(99),
+            y: action.y + s(120),
             w: action.w - s(36),
-            h: s(24),
+            h: s(22),
         },
     );
     move_window(
         FORCE_CHECK,
         RectI {
             x: force_x,
-            y: action.y + s(126),
+            y: action.y + s(145),
             w: (cli_x - s(8) - force_x).max(s(170)),
-            h: s(27),
+            h: s(25),
         },
     );
     move_window(
         FORCE_HELP,
         RectI {
             x: cli_x,
-            y: action.y + s(124),
+            y: action.y + s(143),
             w: help_w,
             h: s(27),
         },
@@ -1191,7 +1226,7 @@ unsafe fn layout_controls(hwnd: HWND) {
         CLI_HELP,
         RectI {
             x: help_x - s(16),
-            y: action.y + s(124),
+            y: action.y + s(143),
             w: cli_w,
             h: s(27),
         },
@@ -1200,9 +1235,9 @@ unsafe fn layout_controls(hwnd: HWND) {
         ACTION_STATUS,
         RectI {
             x: action.x + s(18),
-            y: action.y + s(160),
+            y: action.y + s(174),
             w: action.w - s(36),
-            h: s(48),
+            h: s(34),
         },
     );
 
@@ -1283,34 +1318,43 @@ unsafe fn layout_controls(hwnd: HWND) {
         BATCH_BACKUP_ONLY_CHECK,
         RectI {
             x: force_x,
-            y: action.y + s(73),
+            y: action.y + s(72),
             w: action.w - s(36),
-            h: s(24),
+            h: s(22),
+        },
+    );
+    move_window(
+        BATCH_NO_BACKUP_CHECK,
+        RectI {
+            x: force_x,
+            y: action.y + s(96),
+            w: action.w - s(36),
+            h: s(22),
         },
     );
     move_window(
         BATCH_DELETE_BACKUPS_CHECK,
         RectI {
             x: force_x,
-            y: action.y + s(99),
+            y: action.y + s(120),
             w: action.w - s(36),
-            h: s(24),
+            h: s(22),
         },
     );
     move_window(
         BATCH_FORCE_CHECK,
         RectI {
             x: force_x,
-            y: action.y + s(126),
+            y: action.y + s(145),
             w: (cli_x - s(8) - force_x).max(s(170)),
-            h: s(27),
+            h: s(25),
         },
     );
     move_window(
         BATCH_FORCE_HELP,
         RectI {
             x: cli_x,
-            y: action.y + s(124),
+            y: action.y + s(143),
             w: help_w,
             h: s(27),
         },
@@ -1319,7 +1363,7 @@ unsafe fn layout_controls(hwnd: HWND) {
         BATCH_CLI_HELP,
         RectI {
             x: help_x - s(16),
-            y: action.y + s(124),
+            y: action.y + s(143),
             w: cli_w,
             h: s(27),
         },
@@ -1328,9 +1372,9 @@ unsafe fn layout_controls(hwnd: HWND) {
         BATCH_ACTION_STATUS,
         RectI {
             x: action.x + s(18),
-            y: action.y + s(160),
+            y: action.y + s(174),
             w: action.w - s(36),
-            h: s(48),
+            h: s(34),
         },
     );
 
@@ -1554,7 +1598,7 @@ unsafe fn layout_controls(hwnd: HWND) {
     );
 }
 
-unsafe fn single_controls() -> [HWND; 27] {
+unsafe fn single_controls() -> [HWND; 28] {
     [
         TARGET_LABEL,
         TARGET_EDIT,
@@ -1567,6 +1611,7 @@ unsafe fn single_controls() -> [HWND; 27] {
         CLI_HELP,
         BACKUP_ONLY_CHECK,
         DELETE_BACKUPS_CHECK,
+        NO_BACKUP_CHECK,
         INSTALL_BUTTON,
         ACTION_STATUS,
         INFO_TITLE,
@@ -1588,7 +1633,7 @@ unsafe fn single_controls() -> [HWND; 27] {
 unsafe fn single_extra_controls() -> [HWND; 3] {
     [PATCH_DATE_VALUE, PATCH_SIZE_KEY, PATCH_SIZE_VALUE]
 }
-unsafe fn batch_controls() -> [HWND; 15] {
+unsafe fn batch_controls() -> [HWND; 16] {
     [
         BATCH_PATCH_LABEL,
         BATCH_PATCH_EDIT,
@@ -1604,6 +1649,7 @@ unsafe fn batch_controls() -> [HWND; 15] {
         BATCH_CLI_HELP,
         BATCH_BACKUP_ONLY_CHECK,
         BATCH_DELETE_BACKUPS_CHECK,
+        BATCH_NO_BACKUP_CHECK,
         BATCH_INSTALL_BUTTON,
     ]
 }
@@ -1737,6 +1783,14 @@ unsafe fn create_controls(hwnd: HWND) {
         hwnd,
         ID_BACKUP_ONLY,
     );
+    NO_BACKUP_CHECK = make_control_ex(
+        0,
+        "BUTTON",
+        "Установить без бэкапа",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        hwnd,
+        ID_NO_BACKUP,
+    );
     DELETE_BACKUPS_CHECK = make_control_ex(
         0,
         "BUTTON",
@@ -1863,6 +1917,14 @@ unsafe fn create_controls(hwnd: HWND) {
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
         hwnd,
         ID_BATCH_BACKUP_ONLY,
+    );
+    BATCH_NO_BACKUP_CHECK = make_control_ex(
+        0,
+        "BUTTON",
+        "Установить без бэкапа",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        hwnd,
+        ID_BATCH_NO_BACKUP,
     );
     BATCH_DELETE_BACKUPS_CHECK = make_control_ex(
         0,
@@ -2149,8 +2211,31 @@ unsafe extern "system" fn dialog_wndproc(
     }
 }
 
-unsafe fn ask_install_retry(hwnd: HWND, error: &str, backup_verified: bool) -> bool {
-    let backup_note = if backup_verified {
+unsafe fn confirm_no_backup(hwnd: HWND, installation_count: Option<usize>) -> bool {
+    let message = match installation_count {
+        Some(count) => format!(
+            "Без резервной копии будут обновлены установок: {}.\n\nВ случае ошибки автоматическое восстановление исходных файлов будет невозможно.\n\nПродолжить установку без резервной копии?",
+            count
+        ),
+        None => "Резервная копия создаваться не будет.\n\nВ случае ошибки автоматическое восстановление исходных файлов будет невозможно.\n\nПродолжить установку без резервной копии?".to_string(),
+    };
+    MessageBoxW(
+        hwnd,
+        w(&message).as_ptr(),
+        w("JPatch2 — установка без backup").as_ptr(),
+        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+    ) == IDYES
+}
+
+unsafe fn ask_install_retry(
+    hwnd: HWND,
+    error: &str,
+    backup_verified: bool,
+    no_backup: bool,
+) -> bool {
+    let backup_note = if no_backup {
+        "Установка выполняется без backup. При повторной попытке резервная копия создаваться не будет."
+    } else if backup_verified {
         "Резервная копия уже создана и успешно проверена. При повторной попытке новый backup создаваться не будет."
     } else {
         "Резервная копия ещё не была успешно проверена. При повторной попытке этап создания backup будет выполнен заново."
@@ -2171,7 +2256,7 @@ unsafe fn show_force_help(hwnd: HWND) {
     show_app_dialog(
         hwnd,
         "Принудительная установка",
-        "Принудительная установка разрешает продолжить, если установленный патч не определён: run.ini, секция [common] или LAST_UPDATE отсутствуют либо LAST_UPDATE невозможно разобрать. Также она разрешает установить патч, который не новее текущего.\n\nЕсли run.ini или LAST_UPDATE отсутствует или некорректен, JPatch2 не создаёт и не изменяет run.ini после установки.\n\nРезервная копия и её обязательная проверка при принудительной установке не отключаются.\n\nВ командной строке этому режиму соответствует параметр --force.",
+        "Принудительная установка разрешает продолжить, если установленный патч не определён: run.ini, секция [common] или LAST_UPDATE отсутствуют либо LAST_UPDATE невозможно разобрать. Также она разрешает установить патч, который не новее текущего.\n\nЕсли run.ini или LAST_UPDATE отсутствует или некорректен, JPatch2 не создаёт и не изменяет run.ini после установки.\n\nСам параметр --force не отключает резервную копию. Установку без backup можно включить отдельно явной опцией «Установить без бэкапа» / --no-backup.\n\nВ командной строке этому режиму соответствует параметр --force.",
         3,
         false,
     );
@@ -2180,7 +2265,7 @@ unsafe fn show_cli_help(hwnd: HWND) {
     show_app_dialog(
         hwnd,
         "CLI / обновление и резервное копирование",
-        "Разовое обновление:\nJPatch2.exe --target \"C:\\JP\" --patch \"D:\\Updates\\JUPITER 2026-10-12 12-00.zip\"\n\nТолько backup:\nJPatch2.exe --target \"C:\\JP\" --backup-only\n\nМассовый backup всех найденных Jupiter:\nJPatch2.exe --all --backup-only\n\n--delete-backups удаляет предыдущие backup JPatch2 только после успешной проверки нового.\n--y автоматически подтверждает массовую операцию.\n--force включает принудительную установку патча.\n--silent отключает финальное ожидание нажатия клавиши.\n\nКоды выхода: 0 — успешно; 2 — ошибка параметров; 10 — ошибка операции (в массовом режиме — если хотя бы одна установка завершилась ошибкой).",
+        "Разовое обновление:\nJPatch2.exe --target \"C:\\JP\" --patch \"D:\\Updates\\JUPITER 2026-10-12 12-00.zip\"\n\nБез backup:\nJPatch2.exe --target \"C:\\JP\" --patch \"D:\\Updates\\JUPITER 2026-10-12 12-00.zip\" --no-backup\n\nТолько backup:\nJPatch2.exe --target \"C:\\JP\" --backup-only\n\nМассовый backup всех найденных Jupiter:\nJPatch2.exe --all --backup-only\n\n--no-backup явно отключает создание резервной копии и требует подтверждения, если нет --y.\n--delete-backups удаляет предыдущие backup JPatch2 только после успешной проверки нового и несовместим с --no-backup.\n--y автоматически подтверждает массовую операцию или предупреждение --no-backup.\n--force включает принудительную установку патча.\n--silent отключает финальное ожидание нажатия клавиши.\n\nКоды выхода: 0 — успешно; 2 — ошибка параметров; 10 — ошибка операции (в массовом режиме — если хотя бы одна установка завершилась ошибкой).",
         0,
         false,
     );
@@ -2454,8 +2539,10 @@ unsafe extern "system" fn wndproc(
                 || control == BATCH_FORCE_CHECK
                 || control == BACKUP_ONLY_CHECK
                 || control == DELETE_BACKUPS_CHECK
+                || control == NO_BACKUP_CHECK
                 || control == BATCH_BACKUP_ONLY_CHECK
                 || control == BATCH_DELETE_BACKUPS_CHECK
+                || control == BATCH_NO_BACKUP_CHECK
             {
                 SetBkMode(hdc, OPAQUE as i32);
                 SetBkColor(hdc, rgb(244, 248, 255));
@@ -2504,6 +2591,20 @@ unsafe extern "system" fn wndproc(
                     reset_install_result();
                     if backup_only_checked() {
                         SendMessageW(FORCE_CHECK, BM_SETCHECK, BST_UNCHECKED as WPARAM, 0);
+                        SendMessageW(NO_BACKUP_CHECK, BM_SETCHECK, BST_UNCHECKED as WPARAM, 0);
+                    }
+                    refresh_action_state();
+                }
+                ID_NO_BACKUP => {
+                    reset_install_result();
+                    if no_backup_checked() {
+                        SendMessageW(BACKUP_ONLY_CHECK, BM_SETCHECK, BST_UNCHECKED as WPARAM, 0);
+                        SendMessageW(
+                            DELETE_BACKUPS_CHECK,
+                            BM_SETCHECK,
+                            BST_UNCHECKED as WPARAM,
+                            0,
+                        );
                     }
                     refresh_action_state();
                 }
@@ -2541,7 +2642,11 @@ unsafe extern "system" fn wndproc(
                         Some(PathBuf::from(text(PATCH_EDIT).trim()))
                     };
                     let force = !backup_only && force_checked();
-                    let delete_previous_backups = delete_backups_checked();
+                    let no_backup = !backup_only && no_backup_checked();
+                    let delete_previous_backups = !no_backup && delete_backups_checked();
+                    if no_backup && !confirm_no_backup(hwnd, None) {
+                        return 0;
+                    }
                     clear_log();
                     set_single_working_state(true);
                     let hwnd_value = hwnd as usize;
@@ -2568,6 +2673,7 @@ unsafe extern "system" fn wndproc(
                             patch,
                             force,
                             backup_only,
+                            no_backup,
                             delete_previous_backups,
                         };
                         let result = if backup_only {
@@ -2577,7 +2683,7 @@ unsafe extern "system" fn wndproc(
                                 &options,
                                 &logger,
                                 |error, backup_verified| unsafe {
-                                    ask_install_retry(hwnd, error, backup_verified)
+                                    ask_install_retry(hwnd, error, backup_verified, no_backup)
                                 },
                             )
                         };
@@ -2586,6 +2692,9 @@ unsafe extern "system" fn wndproc(
                                 0usize,
                                 if backup_only {
                                     "Резервная копия Jupiter создана и проверена успешно"
+                                        .to_string()
+                                } else if no_backup {
+                                    "Обновление Jupiter завершено успешно. Резервная копия не создавалась."
                                         .to_string()
                                 } else {
                                     "Обновление Jupiter завершено успешно".to_string()
@@ -2644,6 +2753,31 @@ unsafe extern "system" fn wndproc(
                     reset_batch_result();
                     if batch_backup_only_checked() {
                         SendMessageW(BATCH_FORCE_CHECK, BM_SETCHECK, BST_UNCHECKED as WPARAM, 0);
+                        SendMessageW(
+                            BATCH_NO_BACKUP_CHECK,
+                            BM_SETCHECK,
+                            BST_UNCHECKED as WPARAM,
+                            0,
+                        );
+                    }
+                    render_batch_list();
+                    refresh_batch_action_state();
+                }
+                ID_BATCH_NO_BACKUP => {
+                    reset_batch_result();
+                    if batch_no_backup_checked() {
+                        SendMessageW(
+                            BATCH_BACKUP_ONLY_CHECK,
+                            BM_SETCHECK,
+                            BST_UNCHECKED as WPARAM,
+                            0,
+                        );
+                        SendMessageW(
+                            BATCH_DELETE_BACKUPS_CHECK,
+                            BM_SETCHECK,
+                            BST_UNCHECKED as WPARAM,
+                            0,
+                        );
                     }
                     render_batch_list();
                     refresh_batch_action_state();
@@ -2696,7 +2830,11 @@ unsafe extern "system" fn wndproc(
                         Some(PathBuf::from(text(BATCH_PATCH_EDIT).trim()))
                     };
                     let force = !backup_only && batch_force_checked();
-                    let delete_previous_backups = batch_delete_backups_checked();
+                    let no_backup = !backup_only && batch_no_backup_checked();
+                    let delete_previous_backups = !no_backup && batch_delete_backups_checked();
+                    if no_backup && !confirm_no_backup(hwnd, Some(selected.len())) {
+                        return 0;
+                    }
                     for (index, item) in batch_items().iter_mut().enumerate() {
                         if item.selected {
                             item.status = "В очереди".to_string();
@@ -2758,6 +2896,7 @@ unsafe extern "system" fn wndproc(
                                 patch: patch.clone(),
                                 force,
                                 backup_only,
+                                no_backup,
                                 delete_previous_backups,
                             };
                             let result = if backup_only {
@@ -2767,7 +2906,7 @@ unsafe extern "system" fn wndproc(
                                     &options,
                                     &logger,
                                     |error, backup_verified| unsafe {
-                                        ask_install_retry(hwnd, error, backup_verified)
+                                        ask_install_retry(hwnd, error, backup_verified, no_backup)
                                     },
                                 )
                             };
@@ -2814,10 +2953,17 @@ unsafe extern "system" fn wndproc(
                         } else {
                             "Массовое обновление"
                         };
-                        let summary = format!(
-                            "{} завершено. Успешно: {}, ошибок: {}",
-                            operation, success, errors
-                        );
+                        let summary = if no_backup && !backup_only {
+                            format!(
+                                "{} завершено. Успешно: {}, ошибок: {}. Резервные копии: отключены",
+                                operation, success, errors
+                            )
+                        } else {
+                            format!(
+                                "{} завершено. Успешно: {}, ошибок: {}",
+                                operation, success, errors
+                            )
+                        };
                         if errors == 0 {
                             logger.success(&summary);
                         } else {
@@ -2857,6 +3003,8 @@ unsafe extern "system" fn wndproc(
                     ACTION_STATUS,
                     if backup_only {
                         "Резервная копия создана успешно"
+                    } else if no_backup_checked() {
+                        "Обновление установлено без backup"
                     } else {
                         "Обновление установлено успешно"
                     },

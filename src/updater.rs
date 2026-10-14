@@ -13,6 +13,7 @@ pub struct InstallOptions {
     pub patch: Option<PathBuf>,
     pub force: bool,
     pub backup_only: bool,
+    pub no_backup: bool,
     pub delete_previous_backups: bool,
 }
 
@@ -232,10 +233,24 @@ fn run_update_attempt(
         "JPatch2 {}: начало операции",
         env!("CARGO_PKG_VERSION")
     ));
+    if opt.backup_only && opt.no_backup {
+        return Err(
+            "Режимы 'только backup' и 'установка без backup' нельзя использовать одновременно"
+                .to_string(),
+        );
+    }
+    if opt.no_backup && opt.delete_previous_backups {
+        return Err(
+            "Удаление предыдущих backup нельзя использовать при установке без backup".to_string(),
+        );
+    }
+
     logger.info(format!(
         "Режим: {}",
         if opt.backup_only {
             "только резервная копия"
+        } else if opt.no_backup {
+            "обновление без резервной копии"
         } else {
             "обновление"
         }
@@ -330,7 +345,10 @@ fn run_update_attempt(
         }
     }
 
-    if let Some(backup) = retry_state.verified_backup.as_ref() {
+    if opt.no_backup {
+        logger.warn("РЕЖИМ БЕЗ РЕЗЕРВНОЙ КОПИИ");
+        logger.warn("Backup перед установкой патча отключён пользователем");
+    } else if let Some(backup) = retry_state.verified_backup.as_ref() {
         logger.info(format!(
             "Повторная попытка: используется ранее созданная и проверенная резервная копия: {}",
             backup.display()
@@ -372,7 +390,11 @@ fn run_update_attempt(
     process_guard.stop();
     install_result?;
 
-    logger.success("Обновление Jupiter завершено успешно");
+    if opt.no_backup {
+        logger.success("Обновление Jupiter завершено успешно. Резервная копия не создавалась");
+    } else {
+        logger.success("Обновление Jupiter завершено успешно");
+    }
     Ok(())
 }
 
@@ -408,7 +430,12 @@ where
                     return Err(error);
                 }
                 attempt += 1;
-                if backup_verified {
+                if opt.no_backup {
+                    logger.warn(format!(
+                        "Повторная попытка установки {}: режим без backup сохранён, резервная копия создаваться не будет",
+                        attempt
+                    ));
+                } else if backup_verified {
                     logger.warn(format!(
                         "Повторная попытка установки {}: новый backup создаваться не будет, используется ранее проверенная резервная копия",
                         attempt

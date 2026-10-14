@@ -73,19 +73,23 @@ fn attach_console() {
 
 fn print_help() {
     println!(
-        "JPatch2 {}\n\nИспользование:\n  JPatch2.exe --target <root> --patch <archive.zip> [--force] [--delete-backups] [--silent]\n  JPatch2.exe --all --patch <archive.zip> [--force] [--delete-backups] [--y] [--silent]\n  JPatch2.exe --target <root> --backup-only [--delete-backups] [--silent]\n  JPatch2.exe --all --backup-only [--delete-backups] [--y] [--silent]\n\nРазовый режим:\n  --target <root>       Каталог установки, внутри которого находится JUPITER (например C:\\JP). Также можно указать сам каталог JUPITER.\n\nМассовый режим:\n  --all                 Найти все установки Jupiter и обработать их последовательно.\n  --y                   Не спрашивать подтверждение перед массовой операцией.\n\nРежимы и параметры:\n  --patch <zip>         ZIP-архив обновления. Не требуется при --backup-only.\n  --backup-only         Только создать и проверить резервную копию, без установки патча.\n  --delete-backups      После успешной проверки нового backup удалить предыдущие backup JPatch2.\n  --force               Разрешить принудительную установку. В режиме --backup-only не используется.\n  --silent              Не ожидать нажатия клавиши перед завершением CLI.\n  --help, -h, /?        Показать эту справку.\n\nБез параметров запускается GUI.\n\nУдаление предыдущих backup выполняется только после успешного создания и проверки нового архива.",
+        "JPatch2 {}\n\nИспользование:\n  JPatch2.exe --target <root> --patch <archive.zip> [--force] [--no-backup] [--delete-backups] [--y] [--silent]\n  JPatch2.exe --all --patch <archive.zip> [--force] [--no-backup] [--delete-backups] [--y] [--silent]\n  JPatch2.exe --target <root> --backup-only [--delete-backups] [--silent]\n  JPatch2.exe --all --backup-only [--delete-backups] [--y] [--silent]\n\nРазовый режим:\n  --target <root>       Каталог установки, внутри которого находится JUPITER (например C:\\JP). Также можно указать сам каталог JUPITER.\n\nМассовый режим:\n  --all                 Найти все установки Jupiter и обработать их последовательно.\n\nРежимы и параметры:\n  --patch <zip>         ZIP-архив обновления. Не требуется при --backup-only.\n  --backup-only         Только создать и проверить резервную копию, без установки патча.\n  --no-backup           Установить патч без создания резервной копии. Требует подтверждения, если не указан --y.\n  --delete-backups      После успешной проверки нового backup удалить предыдущие backup JPatch2. Нельзя использовать с --no-backup.\n  --force               Разрешить принудительную установку. В режиме --backup-only не используется.\n  --y                   Автоматически подтвердить массовую операцию или предупреждение --no-backup.\n  --silent              Не ожидать нажатия клавиши перед завершением CLI.\n  --help, -h, /?        Показать эту справку.\n\nБез параметров запускается GUI.\n\nПо умолчанию backup перед установкой обязателен. Режим --no-backup включается только явно и не отключает проверки патча, остановку процессов или process guard.",
         env!("CARGO_PKG_VERSION")
     );
 }
 
 #[derive(Debug)]
 enum CliMode {
-    Single(InstallOptions),
+    Single {
+        options: InstallOptions,
+        assume_yes: bool,
+    },
     Batch {
         patch: Option<PathBuf>,
         force: bool,
         assume_yes: bool,
         backup_only: bool,
+        no_backup: bool,
         delete_previous_backups: bool,
     },
 }
@@ -104,6 +108,7 @@ fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
     let mut assume_yes = false;
     let mut silent = false;
     let mut backup_only = false;
+    let mut no_backup = false;
     let mut delete_previous_backups = false;
     let mut i = 0usize;
 
@@ -128,6 +133,7 @@ fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
             "--y" => assume_yes = true,
             "--silent" => silent = true,
             "--backup-only" => backup_only = true,
+            "--no-backup" => no_backup = true,
             "--delete-backups" => delete_previous_backups = true,
             "--help" | "-h" | "/?" => return Err("__HELP__".into()),
             x => return Err(format!("Неизвестный параметр: {}", x)),
@@ -135,6 +141,16 @@ fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
         i += 1;
     }
 
+    if backup_only && no_backup {
+        return Err(
+            "Параметры --backup-only и --no-backup нельзя использовать одновременно".into(),
+        );
+    }
+    if no_backup && delete_previous_backups {
+        return Err(
+            "Параметры --no-backup и --delete-backups нельзя использовать одновременно".into(),
+        );
+    }
     if backup_only && patch.is_some() {
         return Err("В режиме --backup-only параметр --patch не требуется. Уберите --patch или отключите --backup-only".into());
     }
@@ -154,34 +170,50 @@ fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
             force,
             assume_yes,
             backup_only,
+            no_backup,
             delete_previous_backups,
         }
     } else {
-        if assume_yes {
-            return Err("Параметр --y используется только вместе с --all".into());
+        if assume_yes && !no_backup {
+            return Err("В разовом режиме --y используется только вместе с --no-backup".into());
         }
-        CliMode::Single(InstallOptions {
-            target: target.ok_or_else(|| {
-                "Не указан --target (или используйте --all для массового режима)".to_string()
-            })?,
-            patch,
-            force,
-            backup_only,
-            delete_previous_backups,
-        })
+        CliMode::Single {
+            options: InstallOptions {
+                target: target.ok_or_else(|| {
+                    "Не указан --target (или используйте --all для массового режима)".to_string()
+                })?,
+                patch,
+                force,
+                backup_only,
+                no_backup,
+                delete_previous_backups,
+            },
+            assume_yes,
+        }
     };
 
     Ok(CliOptions { mode, silent })
 }
 
-fn confirm_batch(backup_only: bool, delete_previous_backups: bool) -> bool {
+fn confirm_batch(
+    backup_only: bool,
+    no_backup: bool,
+    delete_previous_backups: bool,
+    installation_count: usize,
+) -> bool {
     let action = if backup_only {
         "массовое создание резервных копий"
     } else {
         "массовое обновление"
     };
     println!("\nОперация: {}", action);
-    if delete_previous_backups {
+    if no_backup {
+        println!(
+            "ВНИМАНИЕ: без резервной копии будут обновлены установок: {}.",
+            installation_count
+        );
+        println!("В случае ошибки автоматическое восстановление исходных файлов будет невозможно.");
+    } else if delete_previous_backups {
         println!("После успешной проверки нового backup предыдущие backup JPatch2 будут удалены.");
     }
     print!("Запустить операцию для найденных установок? [y/N]: ");
@@ -193,9 +225,25 @@ fn confirm_batch(backup_only: bool, delete_previous_backups: bool) -> bool {
     matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
-fn confirm_retry(error: &str, backup_verified: bool) -> bool {
+fn confirm_no_backup_single() -> bool {
+    println!("\nВНИМАНИЕ: обновление будет выполнено без резервной копии.");
+    println!("В случае ошибки автоматическое восстановление исходных файлов будет невозможно.");
+    print!("Продолжить установку без резервной копии? [y/N]: ");
+    let _ = io::stdout().flush();
+    let mut answer = String::new();
+    if io::stdin().read_line(&mut answer).is_err() {
+        return false;
+    }
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+fn confirm_retry(error: &str, backup_verified: bool, no_backup: bool) -> bool {
     eprintln!("\nОшибка установки: {}", error);
-    if backup_verified {
+    if no_backup {
+        println!(
+            "Установка выполняется без backup. При повторе резервная копия создаваться не будет."
+        );
+    } else if backup_verified {
         println!(
             "Резервная копия уже успешно проверена. При повторе новый backup создаваться не будет."
         );
@@ -234,11 +282,18 @@ fn make_logger() -> Arc<Logger> {
     logger
 }
 
-fn run_single_cli(opt: &InstallOptions, logger: &Arc<Logger>) -> i32 {
+fn run_single_cli(opt: &InstallOptions, assume_yes: bool, logger: &Arc<Logger>) -> i32 {
+    if opt.no_backup && !assume_yes && !confirm_no_backup_single() {
+        logger.info("Установка без backup отменена пользователем до запуска");
+        println!("Операция отменена.");
+        return 0;
+    }
     let result = if opt.backup_only {
         updater::run_update(opt, logger)
     } else {
-        updater::run_update_with_retry(opt, logger, confirm_retry)
+        updater::run_update_with_retry(opt, logger, |error, backup_verified| {
+            confirm_retry(error, backup_verified, opt.no_backup)
+        })
     };
     match result {
         Ok(()) => 0,
@@ -255,6 +310,7 @@ fn run_batch_cli(
     force: bool,
     assume_yes: bool,
     backup_only: bool,
+    no_backup: bool,
     delete_previous_backups: bool,
     logger: &Arc<Logger>,
 ) -> i32 {
@@ -284,6 +340,14 @@ fn run_batch_cli(
         }
     ));
     logger.info(format!(
+        "Backup перед обновлением: {}",
+        if no_backup && !backup_only {
+            "OFF"
+        } else {
+            "ON"
+        }
+    ));
+    logger.info(format!(
         "Удаление предыдущих backup: {}",
         if delete_previous_backups { "ON" } else { "OFF" }
     ));
@@ -291,7 +355,14 @@ fn run_batch_cli(
         logger.info(format!("Найдена установка: {}", target.display()));
     }
 
-    if !assume_yes && !confirm_batch(backup_only, delete_previous_backups) {
+    if !assume_yes
+        && !confirm_batch(
+            backup_only,
+            no_backup,
+            delete_previous_backups,
+            installations.len(),
+        )
+    {
         logger.info("Массовая операция отменена пользователем до запуска");
         println!("Операция отменена.");
         return 0;
@@ -315,12 +386,15 @@ fn run_batch_cli(
             patch: patch.clone(),
             force,
             backup_only,
+            no_backup,
             delete_previous_backups,
         };
         let result = if backup_only {
             updater::run_update(&opt, logger)
         } else {
-            updater::run_update_with_retry(&opt, logger, confirm_retry)
+            updater::run_update_with_retry(&opt, logger, |error, backup_verified| {
+                confirm_retry(error, backup_verified, no_backup)
+            })
         };
         match result {
             Ok(()) => {
@@ -340,10 +414,17 @@ fn run_batch_cli(
     } else {
         "Массовое обновление"
     };
-    let summary = format!(
-        "{} завершено. Успешно: {}, ошибок: {}",
-        operation, success, errors
-    );
+    let summary = if no_backup && !backup_only {
+        format!(
+            "{} завершено. Успешно: {}, ошибок: {}. Резервные копии: отключены",
+            operation, success, errors
+        )
+    } else {
+        format!(
+            "{} завершено. Успешно: {}, ошибок: {}",
+            operation, success, errors
+        )
+    };
     if errors == 0 {
         logger.success(&summary);
     } else {
@@ -389,18 +470,23 @@ fn main() {
 
     let logger = make_logger();
     let exit_code = match cli.mode {
-        CliMode::Single(opt) => run_single_cli(&opt, &logger),
+        CliMode::Single {
+            options,
+            assume_yes,
+        } => run_single_cli(&options, assume_yes, &logger),
         CliMode::Batch {
             patch,
             force,
             assume_yes,
             backup_only,
+            no_backup,
             delete_previous_backups,
         } => run_batch_cli(
             patch,
             force,
             assume_yes,
             backup_only,
+            no_backup,
             delete_previous_backups,
             &logger,
         ),
@@ -410,4 +496,45 @@ fn main() {
         pause_before_exit();
     }
     std::process::exit(exit_code);
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn single_no_backup_accepts_y() {
+        let args = vec![
+            "--target".to_string(),
+            r"C:\JP".to_string(),
+            "--patch".to_string(),
+            r"D:\JUPITER 2026-10-14 12-00.zip".to_string(),
+            "--no-backup".to_string(),
+            "--y".to_string(),
+        ];
+        let parsed = parse_cli(&args).expect("no-backup CLI must parse");
+        match parsed.mode {
+            CliMode::Single {
+                options,
+                assume_yes,
+            } => {
+                assert!(options.no_backup);
+                assert!(assume_yes);
+            }
+            _ => panic!("expected single mode"),
+        }
+    }
+
+    #[test]
+    fn no_backup_rejects_delete_backups() {
+        let args = vec![
+            "--target".to_string(),
+            r"C:\JP".to_string(),
+            "--patch".to_string(),
+            r"D:\JUPITER 2026-10-14 12-00.zip".to_string(),
+            "--no-backup".to_string(),
+            "--delete-backups".to_string(),
+        ];
+        assert!(parse_cli(&args).is_err());
+    }
 }

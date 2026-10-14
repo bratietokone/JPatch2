@@ -1,0 +1,86 @@
+name: Publish JPatch2 v2.4.6
+
+permissions:
+  contents: write
+  actions: read
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/publish-v2.4.6.yml'
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download verified release artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          gh run download 38641264220 -n JPatch2-Windows-x64 -D dist
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось скачать artifact релизной сборки" }
+
+      - name: Prepare release notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = "2.4.6"
+          $tag = "v$version"
+          $releaseJson = gh api "repos/${{ github.repository }}/releases?per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось получить список GitHub Releases" }
+          $releases = $releaseJson | ConvertFrom-Json
+          $stable = @($releases | Where-Object { -not $_.draft -and -not $_.prerelease -and $_.published_at })
+          $previousRelease = $stable | Sort-Object { [DateTimeOffset]::Parse($_.published_at) } -Descending | Select-Object -First 1
+          $previousVersion = $null
+          if ($previousRelease) { $previousVersion = $previousRelease.tag_name.TrimStart('v') }
+
+          $content = Get-Content CHANGELOG.md -Raw
+          $sections = [regex]::Matches($content, '(?ms)^##\s+([0-9]+\.[0-9]+\.[0-9]+)\b.*?(?=^##\s+|\z)')
+          $collecting = $false
+          $currentFound = $false
+          $previousFound = -not [bool]$previousVersion
+          $selected = New-Object System.Collections.Generic.List[string]
+          foreach ($section in $sections) {
+            $sectionVersion = $section.Groups[1].Value
+            if (-not $collecting) {
+              if ($sectionVersion -ne $version) { continue }
+              $collecting = $true
+              $currentFound = $true
+            }
+            if ($previousVersion -and $sectionVersion -eq $previousVersion) {
+              $previousFound = $true
+              break
+            }
+            $selected.Add($section.Value.Trim())
+          }
+          if (-not $currentFound) { throw "В CHANGELOG.md не найден раздел $version" }
+          if ($previousVersion -and -not $previousFound) { throw "В CHANGELOG.md не найден предыдущий релиз $previousVersion" }
+          $header = if ($previousRelease) { "Изменения после $($previousRelease.tag_name)" } else { "Изменения релиза" }
+          $notes = "# JPatch2 $version`r`n`r`n$header`r`n`r`n" + ($selected -join "`r`n`r`n")
+          Set-Content -Path dist\RELEASE_NOTES.md -Value $notes -Encoding UTF8
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v2.4.6"
+          $assets = @("dist\JPatch2.exe", "dist\SHA256.txt", "dist\README.md", "dist\CHANGELOG.md")
+          gh release view $tag --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить файлы релиза" }
+            gh release edit $tag --title "JPatch2 2.4.6" --notes-file dist\RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить описание релиза" }
+          } else {
+            gh release create $tag @assets --verify-tag --title "JPatch2 2.4.6" --notes-file dist\RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось создать GitHub Release" }
+          }

@@ -18,6 +18,14 @@ cargo +1.76.0 build --release --target x86_64-pc-windows-msvc
 $exe = "target\x86_64-pc-windows-msvc\release\JPatch2.exe"
 if (-not (Test-Path $exe)) { throw "Сборка завершилась без $exe" }
 
+Write-Host "Проверка standalone-совместимости..."
+$bytes = [System.IO.File]::ReadAllBytes($exe)
+$ascii = [System.Text.Encoding]::ASCII.GetString($bytes).ToLowerInvariant()
+$banned = @("processprng", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll")
+$hits = @($banned | Where-Object { $ascii.Contains($_) })
+if ($hits.Count -gt 0) { throw "EXE содержит запрещённые внешние runtime/import зависимости: $($hits -join ', ')" }
+Write-Host "Standalone legacy Windows import check: OK"
+
 New-Item -ItemType Directory -Force -Path "dist" | Out-Null
 Copy-Item $exe "dist\JPatch2.exe" -Force
 Copy-Item "README.md" "dist\README.md" -Force

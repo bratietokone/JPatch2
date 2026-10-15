@@ -1,0 +1,75 @@
+name: Publish JPatch2 2.4.7 Release
+
+permissions:
+  contents: write
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/publish-247-release.yml'
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: v2.4.7
+          fetch-depth: 0
+
+      - name: Install Rust 1.76.0
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.76.0
+          targets: x86_64-pc-windows-msvc
+
+      - name: Run tests
+        shell: pwsh
+        run: cargo test --release --target x86_64-pc-windows-msvc
+
+      - name: Build release
+        shell: pwsh
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Verify standalone legacy Windows imports
+        shell: pwsh
+        run: |
+          $exe = "target\x86_64-pc-windows-msvc\release\JPatch2.exe"
+          python -c "import pathlib,sys; data=pathlib.Path(r'$exe').read_bytes().lower(); banned=[b'processprng',b'vcruntime140.dll',b'vcruntime140_1.dll',b'msvcp140.dll',b'msvcp140_1.dll',b'msvcp140_2.dll']; hits=[x.decode('ascii') for x in banned if x in data]; print('Forbidden runtime/import markers: ' + ', '.join(hits) if hits else 'Standalone legacy Windows import check: OK'); sys.exit(1 if hits else 0)"
+          if ($LASTEXITCODE -ne 0) { throw "Standalone runtime verification failed" }
+
+      - name: Prepare release files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\JPatch2.exe dist\JPatch2.exe
+          Copy-Item README.md dist\README.md
+          Copy-Item CHANGELOG.md dist\CHANGELOG.md
+          Get-FileHash dist\JPatch2.exe -Algorithm SHA256 | Format-List | Out-File dist\SHA256.txt
+          $content = Get-Content CHANGELOG.md -Raw
+          $m = [regex]::Match($content, '(?ms)^##\s+2\.4\.7\b.*?(?=^##\s+|\z)')
+          if (-not $m.Success) { throw "CHANGELOG section 2.4.7 not found" }
+          $notes = "# JPatch2 2.4.7`r`n`r`nИзменения после v2.4.6`r`n`r`n" + $m.Value.Trim()
+          Set-Content -Path dist\RELEASE_NOTES.md -Value $notes -Encoding UTF8
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view v2.4.7 --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            throw "GitHub Release v2.4.7 already exists"
+          }
+          gh release create v2.4.7 `
+            dist\JPatch2.exe `
+            dist\SHA256.txt `
+            dist\README.md `
+            dist\CHANGELOG.md `
+            --verify-tag `
+            --title "JPatch2 2.4.7" `
+            --notes-file dist\RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish GitHub Release v2.4.7" }

@@ -24,23 +24,40 @@ impl Logger {
         let mut warnings = Vec::new();
 
         if let Err(e) = fs::create_dir_all(&log_dir) {
-            warnings.push(format!("Не удалось создать каталог журнала {}: {}", log_dir.display(), e));
+            warnings.push(format!(
+                "Не удалось создать каталог журнала {}: {}",
+                log_dir.display(),
+                e
+            ));
         }
 
         let file = match OpenOptions::new().create(true).write(true).open(&log_path) {
             Ok(f) => Some(Mutex::new(f)),
             Err(e) => {
-                warnings.push(format!("Не удалось создать файл журнала {}: {}", log_path.display(), e));
+                warnings.push(format!(
+                    "Не удалось создать файл журнала {}: {}",
+                    log_path.display(),
+                    e
+                ));
                 None
             }
         };
 
         // JPatch2.log остаётся удобной ссылкой на последний запуск,
         // а timestamp-файл хранит историю всех запусков.
-        let latest_file = match OpenOptions::new().create(true).truncate(true).write(true).open(&latest_path) {
+        let latest_file = match OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&latest_path)
+        {
             Ok(f) => Some(Mutex::new(f)),
             Err(e) => {
-                warnings.push(format!("Не удалось обновить файл последнего журнала {}: {}", latest_path.display(), e));
+                warnings.push(format!(
+                    "Не удалось обновить файл последнего журнала {}: {}",
+                    latest_path.display(),
+                    e
+                ));
                 None
             }
         };
@@ -51,13 +68,23 @@ impl Logger {
             path: log_path,
             latest_path,
             sink,
-            init_warning: if warnings.is_empty() { None } else { Some(warnings.join("; ")) },
+            init_warning: if warnings.is_empty() {
+                None
+            } else {
+                Some(warnings.join("; "))
+            },
         })
     }
 
-    pub fn path(&self) -> &Path { &self.path }
-    pub fn latest_path(&self) -> &Path { &self.latest_path }
-    pub fn init_warning(&self) -> Option<&str> { self.init_warning.as_deref() }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    pub fn latest_path(&self) -> &Path {
+        &self.latest_path
+    }
+    pub fn init_warning(&self) -> Option<&str> {
+        self.init_warning.as_deref()
+    }
 
     fn write_line(file: &Option<Mutex<File>>, line: &str) {
         if let Some(file) = file {
@@ -69,14 +96,29 @@ impl Logger {
     }
 
     fn write(&self, level: &str, message: &str) {
-        let line = format!("{} [{}] {}", Local::now().format("%Y-%m-%d %H:%M:%S"), level, message);
+        let line = format!(
+            "{} [{}] {}",
+            Local::now().format("%Y-%m-%d %H:%M:%S"),
+            level,
+            message
+        );
         Self::write_line(&self.file, &line);
         Self::write_line(&self.latest_file, &line);
-        if let Some(sink) = &self.sink { sink(line); }
+        if let Some(sink) = &self.sink {
+            sink(line);
+        }
     }
 
-    pub fn info(&self, msg: impl AsRef<str>) { self.write("INFO", msg.as_ref()); }
-    pub fn warn(&self, msg: impl AsRef<str>) { self.write("WARN", msg.as_ref()); }
-    pub fn error(&self, msg: impl AsRef<str>) { self.write("ERROR", msg.as_ref()); }
-    pub fn success(&self, msg: impl AsRef<str>) { self.write("SUCCESS", msg.as_ref()); }
+    pub fn info(&self, msg: impl AsRef<str>) {
+        self.write("INFO", msg.as_ref());
+    }
+    pub fn warn(&self, msg: impl AsRef<str>) {
+        self.write("WARN", msg.as_ref());
+    }
+    pub fn error(&self, msg: impl AsRef<str>) {
+        self.write("ERROR", msg.as_ref());
+    }
+    pub fn success(&self, msg: impl AsRef<str>) {
+        self.write("SUCCESS", msg.as_ref());
+    }
 }

@@ -1,3 +1,4 @@
+# Temporary one-shot workflow for 2.4.7 UI polish
 name: Apply JPatch2 2.4.7 UI polish
 
 permissions:

@@ -10,6 +10,7 @@ on:
       - main
     paths:
       - 'scripts/apply_247_ui.py'
+      - 'scripts/fix_247_ui_patch.py'
       - '.github/workflows/apply-247-ui.yml'
 
 jobs:
@@ -30,7 +31,9 @@ jobs:
 
       - name: Apply UI patch
         shell: pwsh
-        run: python scripts/apply_247_ui.py
+        run: |
+          python scripts/apply_247_ui.py
+          python scripts/fix_247_ui_patch.py
 
       - name: Format
         shell: pwsh

@@ -2,3 +2,17 @@ target/
 dist/
 Log/
 *.pdb
+
+# Local logs and archives must not be committed.
+*.log
+*.zip
+*.bak
+
+# Local credentials and private certificates.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12

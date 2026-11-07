@@ -436,6 +436,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scm_enumeration_is_readable_without_changing_services() {
+        let services = enumerate_services().expect("SCM enumeration should succeed");
+        assert!(!services.is_empty(), "Windows should expose at least one service");
+    }
+
+    #[test]
     fn image_paths_parse_quoted_and_unquoted_executables() {
         assert_eq!(
             service_executable(r#""C:\JP 1\JUPITER\BIN\scheduler.exe" -run"#),

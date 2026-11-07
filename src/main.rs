@@ -6,6 +6,7 @@ compile_error!("JPatch2 собирается только для Windows");
 mod gui;
 mod ini;
 mod logging;
+mod services;
 mod updater;
 mod windows_util;
 mod zip_util;

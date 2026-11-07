@@ -1,5 +1,6 @@
 use crate::ini::{self, LastUpdate};
 use crate::logging::Logger;
+use crate::services;
 use crate::windows_util;
 use crate::zip_util;
 use chrono::NaiveDateTime;
@@ -20,6 +21,7 @@ pub struct InstallOptions {
 #[derive(Debug, Default)]
 struct RetryState {
     verified_backup: Option<PathBuf>,
+    originally_running_services: HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -364,31 +366,44 @@ fn run_update_attempt(
         logger.info("Резервная копия проверена. Подготовка к установке патча");
     }
 
-    windows_util::stop_jupiter_processes_for_target(&target, logger)?;
-    let process_guard = windows_util::ProcessGuard::start(&target, logger)?;
-
+    // Preserve service state across GUI/CLI retries. Stop Windows services
+    // through SCM first, then only ordinary processes through the old logic.
+    let mut stopped_services = services::StoppedServices::stop_for_update(
+        &target, logger, &mut retry_state.originally_running_services,
+    )?;
     let install_result = (|| -> Result<(), String> {
-        zip_util::check_patch_write_access(patch, &target, logger)?;
-        zip_util::extract_patch(patch, &target, logger)?;
+        windows_util::stop_jupiter_processes_for_target(&target, logger)?;
+        let process_guard = windows_util::ProcessGuard::start(
+            &target, stopped_services.monitored_names(), logger,
+        )?;
 
-        if can_write_last_update {
-            logger.info("Обновление LAST_UPDATE");
-            ini::write_last_update(&run_ini, patch_dt)?;
-            match ini::read_last_update(&run_ini) {
-                LastUpdate::Valid(v) if v == patch_dt => {
-                    logger.info(format!("LAST_UPDATE = {}", v.format("%d/%m/%Y %H:%M:%S")))
+        let result = (|| -> Result<(), String> {
+            zip_util::check_patch_write_access(patch, &target, logger)?;
+            zip_util::extract_patch(patch, &target, logger)?;
+
+            if can_write_last_update {
+                logger.info("Обновление LAST_UPDATE");
+                ini::write_last_update(&run_ini, patch_dt)?;
+                match ini::read_last_update(&run_ini) {
+                    LastUpdate::Valid(v) if v == patch_dt => {
+                        logger.info(format!("LAST_UPDATE = {}", v.format("%d/%m/%Y %H:%M:%S")))
+                    }
+                    _ => return Err("Не удалось подтвердить новое значение LAST_UPDATE".to_string()),
                 }
-                _ => return Err("Не удалось подтвердить новое значение LAST_UPDATE".to_string()),
+            } else {
+                logger.warn("LAST_UPDATE не изменялся (--force при отсутствующем/некорректном run.ini)");
             }
-        } else {
-            logger
-                .warn("LAST_UPDATE не изменялся (--force при отсутствующем/некорректном run.ini)");
-        }
-        Ok(())
+            Ok(())
+        })();
+        process_guard.stop();
+        result
     })();
 
-    process_guard.stop();
-    install_result?;
+    // Always attempt restoration, including failed process-stop, guard start,
+    // blocked files, extraction and run.ini write failures.
+    let recovery = stopped_services.restore();
+    install_result.map_err(|error| services::append_recovery_error(error, recovery.as_ref().map(|_| ()).map_err(Clone::clone)))?;
+    recovery?;
 
     if opt.no_backup {
         logger.success("Обновление Jupiter завершено успешно. Резервная копия не создавалась");

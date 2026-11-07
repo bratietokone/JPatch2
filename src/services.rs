@@ -19,7 +19,8 @@ use winapi::um::winsvc::{
     SC_MANAGER_ENUMERATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_CONTROL_STOP,
     SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START,
     SERVICE_START_PENDING, SERVICE_STATE_ALL, SERVICE_STATUS, SERVICE_STATUS_PROCESS,
-    SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_WIN32,
+    SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_WIN32_OWN_PROCESS,
+    SERVICE_WIN32_SHARE_PROCESS,
 };
 
 const SERVICE_WAIT: Duration = Duration::from_secs(30);
@@ -95,7 +96,7 @@ fn enumerate_services() -> Result<Vec<ServiceInfo>, String> {
             EnumServicesStatusExW(
                 manager.0,
                 SC_ENUM_PROCESS_INFO,
-                SERVICE_WIN32,
+                SERVICE_WIN32_OWN_PROCESS | SERVICE_WIN32_SHARE_PROCESS,
                 SERVICE_STATE_ALL,
                 storage.as_mut_ptr() as *mut u8,
                 (storage.len() * size_of::<usize>()) as DWORD,
@@ -257,7 +258,12 @@ fn wait_for_state(
         if started.elapsed() >= SERVICE_WAIT {
             return Err(format!("Служба '{}' не перешла в требуемое состояние {} за 30 секунд (состояние {})", name, desired, state));
         }
-        if state != SERVICE_START_PENDING && state != SERVICE_STOP_PENDING {
+        let transitional = if desired == SERVICE_STOPPED {
+            state == SERVICE_RUNNING || state == SERVICE_STOP_PENDING
+        } else {
+            state == SERVICE_STOPPED || state == SERVICE_START_PENDING
+        };
+        if !transitional {
             return Err(format!("Неожиданное состояние службы '{}': {} (ожидалось {})", name, state, desired));
         }
         thread::sleep(Duration::from_millis(250));
@@ -298,7 +304,7 @@ fn start_service(name: &str) -> Result<(), String> {
     if state != SERVICE_STOPPED {
         return Err(format!("Неожиданное состояние службы '{}' при восстановлении: {}", name, state));
     }
-    if unsafe { StartServiceW(service.0, 0, null()) } == 0 {
+    if unsafe { StartServiceW(service.0, 0, null_mut()) } == 0 {
         return Err(win_err(&format!("Не удалось запустить службу '{}'", name)));
     }
     wait_for_state(&service, name, SERVICE_RUNNING)

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use winapi::shared::minwindef::DWORD;
+use winapi::um::winnt::SERVICE_WIN32;
 use winapi::um::winsvc::{
     CloseServiceHandle, ControlService, EnumServicesStatusExW, OpenSCManagerW, OpenServiceW,
     QueryServiceConfigW, QueryServiceStatusEx, StartServiceW, ENUM_SERVICE_STATUS_PROCESSW,
@@ -19,8 +20,7 @@ use winapi::um::winsvc::{
     SC_MANAGER_ENUMERATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_CONTROL_STOP,
     SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START,
     SERVICE_START_PENDING, SERVICE_STATE_ALL, SERVICE_STATUS, SERVICE_STATUS_PROCESS,
-    SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_WIN32_OWN_PROCESS,
-    SERVICE_WIN32_SHARE_PROCESS,
+    SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING,
 };
 
 const SERVICE_WAIT: Duration = Duration::from_secs(30);
@@ -96,7 +96,7 @@ fn enumerate_services() -> Result<Vec<ServiceInfo>, String> {
             EnumServicesStatusExW(
                 manager.0,
                 SC_ENUM_PROCESS_INFO,
-                SERVICE_WIN32_OWN_PROCESS | SERVICE_WIN32_SHARE_PROCESS,
+                SERVICE_WIN32,
                 SERVICE_STATE_ALL,
                 storage.as_mut_ptr() as *mut u8,
                 (storage.len() * size_of::<usize>()) as DWORD,

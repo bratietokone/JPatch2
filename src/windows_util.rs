@@ -293,6 +293,10 @@ pub fn force_kill_locking_jupiter_processes(
         let Some(process) = by_pid.get(&pid) else {
             continue;
         };
+        if is_chp(process) && has_protected_descendant(pid, &processes, &protected) {
+            logger.warn(format!("Нельзя завершить дерево chp.exe PID {}: внутри работает Windows-служба", pid));
+            continue;
+        }
         logger.warn(format!(
             "После 3 неудачных попыток Restart Manager подтвердил блокировку файла {} процессом {}. Выполняется принудительное завершение через taskkill",
             path.display(),
@@ -552,9 +556,10 @@ fn terminate_matching_once(
             continue;
         }
         if let Some(process) = by_pid.get(&pid) {
-            // The PID may have become a service after enumeration. Recheck
-            // before a taskkill/TerminateProcess action.
-            if services::service_pids()?.contains(&pid) {
+            // Service PIDs were removed from the candidates above.
+            // Recheck only Restart Manager fallback PIDs, which may not have
+            // readable paths. Do not enumerate SCM once per ordinary process.
+            if restart_manager.contains(&pid) && services::service_pids()?.contains(&pid) {
                 logger.warn(format!("{}Пропущен процесс службы Windows: PID {}", prefix, pid));
                 continue;
             }
@@ -896,6 +901,11 @@ mod tests {
         assert!(direct.contains(&102));
         let chp = related_chp_pids(&processes, &direct, &HashSet::new());
         assert!(chp.contains(&100));
+        let protected: HashSet<u32> = [102].iter().copied().collect();
+        assert!(has_protected_descendant(100, &processes, &protected));
+        let safe_chp = related_chp_pids(&processes, &direct, &protected);
+        assert!(safe_chp.contains(&100));
+        // chp.exe PID 100 cannot be sent /T because the tree includes PID 102.
     }
 
     #[test]

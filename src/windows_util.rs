@@ -293,7 +293,14 @@ pub fn force_kill_locking_jupiter_processes(
         let Some(process) = by_pid.get(&pid) else {
             continue;
         };
-        if is_chp(process) && has_protected_descendant(pid, &processes, &protected) {
+        // Recheck service ownership immediately before forced termination:
+        // the target process may have become an SCM-managed service meanwhile.
+        let fresh_protected = services::service_pids()?;
+        if fresh_protected.contains(&pid) {
+            logger.warn(format!("Нельзя завершить PID {}: он принадлежит службе Windows", pid));
+            continue;
+        }
+        if is_chp(process) && has_protected_descendant(pid, &processes, &fresh_protected) {
             logger.warn(format!("Нельзя завершить дерево chp.exe PID {}: внутри работает Windows-служба", pid));
             continue;
         }
@@ -545,6 +552,15 @@ fn terminate_matching_once(
     chp_sorted.sort_unstable();
     for pid in &chp_sorted {
         if let Some(process) = by_pid.get(pid) {
+            // /T must never reach a service, even if the service was started
+            // immediately after our initial SCM snapshot.
+            let latest_service_pids = services::service_pids()?;
+            if latest_service_pids.contains(pid)
+                || has_protected_descendant(*pid, &processes, &latest_service_pids)
+            {
+                logger.warn(format!("{}Пропущено дерево chp.exe PID {}: в дереве есть Windows-служба", prefix, pid));
+                continue;
+            }
             terminate_chp_tree(process, logger, guard);
         }
     }

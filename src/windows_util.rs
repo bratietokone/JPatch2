@@ -1,4 +1,5 @@
 use crate::logging::Logger;
+use crate::services;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::mem::{size_of, zeroed};
@@ -120,7 +121,7 @@ fn utf16_z(value: &[u16]) -> String {
     String::from_utf16_lossy(&value[..len])
 }
 
-fn process_path(pid: u32) -> Option<PathBuf> {
+pub(crate) fn process_path(pid: u32) -> Option<PathBuf> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
     if handle.is_null() {
         return None;
@@ -187,7 +188,7 @@ fn normalize_path(path: &Path) -> String {
     value.to_lowercase()
 }
 
-fn path_is_inside(path: &Path, root: &Path) -> bool {
+pub(crate) fn path_is_inside(path: &Path, root: &Path) -> bool {
     let path = normalize_path(path);
     let root = normalize_path(root);
     if path == root {
@@ -275,7 +276,9 @@ pub fn force_kill_locking_jupiter_processes(
 
     let processes = enumerate_processes()?;
     let current_pid = unsafe { GetCurrentProcessId() };
-    let confirmed = confirmed_known_blocker_pids(&processes, &blocking_pids, current_pid);
+    let protected = services::service_pids()?;
+    let confirmed = confirmed_known_blocker_pids(&processes, &blocking_pids, current_pid)
+        .into_iter().filter(|pid| !protected.contains(pid)).collect::<Vec<_>>();
     if confirmed.is_empty() {
         logger.warn(format!(
             "Файл {} остаётся занят, но среди подтверждённых Restart Manager PID нет известных процессов Jupiter; принудительное завершение не выполняется",
@@ -403,7 +406,7 @@ fn direct_target_pids(processes: &[ProcessInfo], target: &Path) -> HashSet<u32> 
         .collect()
 }
 
-fn related_chp_pids(processes: &[ProcessInfo], direct: &HashSet<u32>) -> HashSet<u32> {
+fn related_chp_pids(processes: &[ProcessInfo], direct: &HashSet<u32>, protected: &HashSet<u32>) -> HashSet<u32> {
     let by_pid: HashMap<u32, &ProcessInfo> = processes.iter().map(|p| (p.pid, p)).collect();
     let mut result = HashSet::new();
 
@@ -411,7 +414,7 @@ fn related_chp_pids(processes: &[ProcessInfo], direct: &HashSet<u32>) -> HashSet
         let Some(process) = by_pid.get(pid) else {
             continue;
         };
-        if is_chp(process) {
+        if is_chp(process) && !protected.contains(&process.pid) {
             result.insert(process.pid);
         }
 
@@ -424,13 +427,28 @@ fn related_chp_pids(processes: &[ProcessInfo], direct: &HashSet<u32>) -> HashSet
             let Some(parent) = by_pid.get(&parent_pid) else {
                 break;
             };
-            if is_chp(parent) {
+            if is_chp(parent) && !protected.contains(&parent.pid) {
                 result.insert(parent.pid);
             }
             parent_pid = parent.parent_pid;
         }
     }
     result
+}
+
+fn has_protected_descendant(pid: u32, processes: &[ProcessInfo], protected: &HashSet<u32>) -> bool {
+    protected.iter().any(|service_pid| {
+        let mut parent_id = *service_pid;
+        let mut seen = HashSet::new();
+        for _ in 0..32 {
+            if !seen.insert(parent_id) { break; }
+            let Some(info) = processes.iter().find(|p| p.pid == parent_id) else { break; };
+            if info.parent_pid == pid { return true; }
+            parent_id = info.parent_pid;
+            if parent_id == 0 { break; }
+        }
+        false
+    })
 }
 
 fn process_label(process: &ProcessInfo) -> String {
@@ -488,13 +506,23 @@ fn terminate_matching_once(
     guard: bool,
 ) -> Result<usize, String> {
     let processes = enumerate_processes()?;
-    let (direct, restart_manager) = target_pid_sets(&processes, target);
+    // Always enumerate SCM before terminating anything. If SCM is unavailable,
+    // fail closed rather than risk killing a Windows service process.
+    let protected = services::service_pids()?;
+    let (candidate_pids, restart_manager) = target_pid_sets(&processes, target);
+    let direct: HashSet<u32> = candidate_pids
+        .difference(&protected).copied().collect();
     if direct.is_empty() {
         return Ok(0);
     }
 
     let by_pid: HashMap<u32, &ProcessInfo> = processes.iter().map(|p| (p.pid, p)).collect();
-    let chp_pids = related_chp_pids(&processes, &direct);
+    let chp_pids = related_chp_pids(&processes, &direct, &protected);
+    // /T terminates every descendant: never use it if that tree includes
+    // a service PID, even when the chp.exe parent itself is not a service.
+    let chp_pids: HashSet<u32> = chp_pids.into_iter()
+        .filter(|pid| !has_protected_descendant(*pid, &processes, &protected))
+        .collect();
     let prefix = if guard { "Guard: " } else { "" };
 
     let mut rm_sorted: Vec<u32> = restart_manager.iter().copied().collect();
@@ -524,6 +552,12 @@ fn terminate_matching_once(
             continue;
         }
         if let Some(process) = by_pid.get(&pid) {
+            // The PID may have become a service after enumeration. Recheck
+            // before a taskkill/TerminateProcess action.
+            if services::service_pids()?.contains(&pid) {
+                logger.warn(format!("{}Пропущен процесс службы Windows: PID {}", prefix, pid));
+                continue;
+            }
             if restart_manager.contains(&pid) {
                 match hidden("taskkill.exe")
                     .args(["/F", "/PID", &pid.to_string()])
@@ -559,6 +593,8 @@ fn terminate_matching_once(
 fn remaining_target_processes(target: &Path) -> Result<Vec<ProcessInfo>, String> {
     let processes = enumerate_processes()?;
     let (direct, _) = target_pid_sets(&processes, target);
+    // Remaining service processes count as blockers. Never pretend they're
+    // stopped simply because they're protected from taskkill.
     Ok(processes
         .into_iter()
         .filter(|process| direct.contains(&process.pid))
@@ -636,7 +672,7 @@ pub struct ProcessGuard {
 }
 
 impl ProcessGuard {
-    pub fn start(target: &Path, logger: &Arc<Logger>) -> Result<Self, String> {
+    pub fn start(target: &Path, monitored_services: Vec<String>, logger: &Arc<Logger>) -> Result<Self, String> {
         let _ = enumerate_processes()?;
         logger.info(format!(
             "Включена защита от повторного запуска процессов из {} на время установки патча",
@@ -650,6 +686,11 @@ impl ProcessGuard {
         let handle = thread::spawn(move || {
             let mut warned = false;
             while !stop_thread.load(Ordering::Acquire) {
+                // Service restarts are handled through SCM, never by killing
+                // the service's PID. Ordinary Jupiter processes remain guarded.
+                if let Err(error) = services::stop_restarted_services(&monitored_services, &thread_logger) {
+                    thread_logger.warn(format!("Guard: не удалось остановить службу через SCM: {}", error));
+                }
                 match terminate_matching_once(&target, &thread_logger, true) {
                     Ok(_) => warned = false,
                     Err(error) => {
@@ -853,7 +894,7 @@ mod tests {
         ];
         let direct = direct_target_pids(&processes, Path::new(r"C:\JP1\JUPITER"));
         assert!(direct.contains(&102));
-        let chp = related_chp_pids(&processes, &direct);
+        let chp = related_chp_pids(&processes, &direct, &HashSet::new());
         assert!(chp.contains(&100));
     }
 

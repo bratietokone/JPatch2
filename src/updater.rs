@@ -402,8 +402,14 @@ fn run_update_attempt(
     // Always attempt restoration, including failed process-stop, guard start,
     // blocked files, extraction and run.ini write failures.
     let recovery = stopped_services.restore();
-    install_result.map_err(|error| services::append_recovery_error(error, recovery.as_ref().map(|_| ()).map_err(Clone::clone)))?;
-    recovery?;
+    match (install_result, recovery) {
+        (Ok(()), Ok(())) => {}
+        (Err(error), Ok(())) => return Err(error),
+        (Ok(()), Err(error)) => return Err(error),
+        (Err(error), Err(recovery_error)) => {
+            return Err(format!("{}. {}", error, recovery_error));
+        }
+    }
 
     if opt.no_backup {
         logger.success("Обновление Jupiter завершено успешно. Резервная копия не создавалась");

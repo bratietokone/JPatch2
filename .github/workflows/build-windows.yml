@@ -180,7 +180,7 @@ jobs:
           }
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v'))
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -211,7 +211,7 @@ jobs:
           }
 
       - name: Synchronize public website download with release build
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v'))
         shell: pwsh
         run: |
           $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
@@ -230,8 +230,9 @@ jobs:
           if ([version]$siteVersion -gt [version]$version) { throw "Версия сайта новее собираемого релиза" }
           $html = Get-Content "site/index.html" -Raw -Encoding utf8
           $oldHashText = Get-Content "site/download/SHA256.txt" -Raw
-          if ($oldHashText -notmatch '^[0-9a-fA-F]{64}') { throw "Неверный SHA256 на сайте" }
-          $oldHash = $Matches[0].ToUpperInvariant()
+          $oldHashMatch = [regex]::Match($oldHashText, '^[0-9a-fA-F]{64}')
+          if (-not $oldHashMatch.Success) { throw "Неверный SHA256 на сайте" }
+          $oldHash = $oldHashMatch.Value.ToUpperInvariant()
           if (-not $html.Contains($siteVersion) -or -not $html.Contains($oldHash)) {
             throw "Версия или SHA256 сайта не найдены в HTML"
           }

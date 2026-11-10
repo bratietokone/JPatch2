@@ -210,6 +210,61 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Не удалось создать GitHub Release $tag" }
           }
 
+      - name: Synchronize public website download with release build
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) { throw "Не удалось определить версию программы" }
+          $version = $match.Matches[0].Groups[1].Value
+          $releaseExe = "dist/JPatch2.exe"
+          if (-not (Test-Path $releaseExe)) { throw "Отсутствует релизный EXE" }
+          $hash = (Get-FileHash $releaseExe -Algorithm SHA256).Hash.ToUpperInvariant()
+
+          git fetch origin main
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось получить origin/main" }
+          git checkout -B main origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось переключиться на main" }
+
+          $siteVersion = (Get-Content "site/release-version.txt" -Raw).Trim().TrimStart('v')
+          if ([version]$siteVersion -gt [version]$version) { throw "Версия сайта новее собираемого релиза" }
+          $html = Get-Content "site/index.html" -Raw -Encoding utf8
+          $oldHashText = Get-Content "site/download/SHA256.txt" -Raw
+          if ($oldHashText -notmatch '^[0-9a-fA-F]{64}') { throw "Неверный SHA256 на сайте" }
+          $oldHash = $Matches[0].ToUpperInvariant()
+          if (-not $html.Contains($siteVersion) -or -not $html.Contains($oldHash)) {
+            throw "Версия или SHA256 сайта не найдены в HTML"
+          }
+
+          $html = $html.Replace($siteVersion, $version).Replace($oldHash, $hash)
+          $sizeMb = ([Math]::Round((Get-Item $releaseExe).Length / 1MB, 2)).ToString("0.00", [Globalization.CultureInfo]::GetCultureInfo('ru-RU'))
+          $html = [regex]::Replace($html, 'Размер: около [0-9,]+ МБ', "Размер: около $sizeMb МБ")
+          Set-Content -Path "site/index.html" -Value $html -Encoding utf8 -NoNewline
+          Set-Content -Path "site/release-version.txt" -Value "v$version" -Encoding ascii
+          Set-Content -Path "site/download/SHA256.txt" -Value "$hash  JPatch2.exe" -Encoding ascii
+          Copy-Item -Path $releaseExe -Destination "site/download/JPatch2.exe" -Force
+
+          $siteHash = (Get-FileHash "site/download/JPatch2.exe" -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($siteHash -ne $hash) { throw "Несовпадение SHA256 релиза и сайта" }
+          $publishedHtml = Get-Content "site/index.html" -Raw -Encoding utf8
+          if (-not $publishedHtml.Contains($hash) -or -not $publishedHtml.Contains("JPatch2 $version")) {
+            throw "Контент сайта не отражает новую сборку"
+          }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/index.html site/release-version.txt site/download/JPatch2.exe site/download/SHA256.txt
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Site already matches v$version"
+          } else {
+            git commit -m "Publish website download for v$version"
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось создать commit сайта" }
+            git push origin HEAD:main
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось загрузить обновление сайта" }
+          }
+          Write-Host "Website is synchronized with release v$version; SHA256: $hash"
+
       - name: Refresh existing GitHub Release notes and docs
         if: github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Refresh release v')
         shell: pwsh

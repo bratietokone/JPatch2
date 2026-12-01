@@ -8,6 +8,10 @@ license = "GPL-3.0-only"
 repository = "https://github.com/bratietokone/JPatch2"
 description = "Jupiter patch installer"
 
+[package.metadata.jpatch2]
+# Base SPDX license is declared above; custom additional permission is separate.
+license-exception = "LICENSE-EXCEPTION.md"
+
 [[bin]]
 name = "JPatch2"
 path = "src/main.rs"

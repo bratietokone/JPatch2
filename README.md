@@ -29,7 +29,7 @@
 ## Лицензия и авторство
 
 JPatch2 распространяется под лицензией [GNU GPL версии 3](LICENSE),
-**только версии 3** (`GPL-3.0-only`).
+**только версии 3** (`GPL-3.0-only`), с узким [дополнительным разрешением на компоновку с Microsoft CRT](LICENSE-EXCEPTION.md) по разделу 7 GPLv3. Это не меняет условия открытости исходников JPatch2 и не предоставляет прав на компоненты Microsoft.
 
 Copyright (C) 2026 **bratietokone**.
 Оригинальный репозиторий: https://github.com/bratietokone/JPatch2
@@ -44,6 +44,6 @@ Copyright (C) 2026 **bratietokone**.
 
 Начиная с версии 2.4.9 для каждого релиза доступны отдельные файлы:
 `JPatch2-source.zip` (соответствующие исходники, скрипты сборки и зафиксированные зависимости),
-`LICENSE`, `NOTICE.md` и `THIRD_PARTY_LICENSES.txt`.
+`LICENSE`, `LICENSE-EXCEPTION.md`, `NOTICE.md` и `THIRD_PARTY_LICENSES.txt`.
 Скачивайте архив исходников именно с той страницы GitHub Release, откуда
 скачан EXE. Подробнее: [порядок лицензирования и выпуска](docs/LICENSING.md).

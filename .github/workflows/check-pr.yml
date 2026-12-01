@@ -36,6 +36,9 @@ jobs:
           name: JPatch2-Windows-x64-PR
           path: |
             target/x86_64-pc-windows-msvc/release/JPatch2.exe
+            LICENSE
+            LICENSE-EXCEPTION.md
+            NOTICE.md
             dist/THIRD_PARTY_LICENSES.txt
             dist/JPatch2-source.zip
             dist/SOURCE_SHA256.txt

@@ -75,6 +75,7 @@ jobs:
           Copy-Item README.md dist\README.md
           Copy-Item CHANGELOG.md dist\CHANGELOG.md
           Copy-Item LICENSE dist\LICENSE
+          Copy-Item LICENSE-EXCEPTION.md dist\LICENSE-EXCEPTION.md
           Copy-Item NOTICE.md dist\NOTICE.md
           Copy-Item CONTRIBUTING.md dist\CONTRIBUTING.md
           Get-FileHash dist\JPatch2.exe -Algorithm SHA256 | Format-List | Out-File dist\SHA256.txt
@@ -206,6 +207,7 @@ jobs:
             "dist\README.md",
             "dist\CHANGELOG.md",
             "dist\LICENSE",
+            "dist\LICENSE-EXCEPTION.md",
             "dist\NOTICE.md",
             "dist\CONTRIBUTING.md",
             "dist\THIRD_PARTY_LICENSES.txt",

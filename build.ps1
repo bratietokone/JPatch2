@@ -30,6 +30,10 @@ New-Item -ItemType Directory -Force -Path "dist" | Out-Null
 Copy-Item $exe "dist\JPatch2.exe" -Force
 Copy-Item "README.md" "dist\README.md" -Force
 Copy-Item "CHANGELOG.md" "dist\CHANGELOG.md" -Force
+Copy-Item "LICENSE" "dist\LICENSE" -Force
+Copy-Item "LICENSE-EXCEPTION.md" "dist\LICENSE-EXCEPTION.md" -Force
+Copy-Item "NOTICE.md" "dist\NOTICE.md" -Force
+Copy-Item "CONTRIBUTING.md" "dist\CONTRIBUTING.md" -Force
 Get-FileHash "dist\JPatch2.exe" -Algorithm SHA256 | Format-List | Out-File "dist\SHA256.txt"
 
 Write-Host "Готово: dist\JPatch2.exe"

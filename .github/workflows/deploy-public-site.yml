@@ -23,7 +23,7 @@ jobs:
           test -f site/assets/jpatch-256.png
           test -f site/index.html
           assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-          for name in JPatch2.exe JPatch2-source.zip LICENSE NOTICE.md THIRD_PARTY_LICENSES.txt; do
+          for name in JPatch2.exe JPatch2-source.zip LICENSE LICENSE-EXCEPTION.md NOTICE.md THIRD_PARTY_LICENSES.txt; do
             grep -Fxq "$name" <<< "$assets"
             grep -Fq "/releases/download/$tag/$name" site/index.html
           done

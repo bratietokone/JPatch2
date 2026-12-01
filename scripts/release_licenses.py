@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
+# Additional permission for Microsoft CRT: see LICENSE-EXCEPTION.md.
 # Copyright (C) 2026 bratietokone
 # Original project: https://github.com/bratietokone/JPatch2
 """Fail-closed license inventory and corresponding-source package for a release."""
@@ -183,6 +184,14 @@ def main():
         for name in ("LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT"):
             p = source / "licenses/rust-1.76.0" / name
             report.extend([f"--- {name} ---", p.read_text(encoding="utf-8"), ""])
+        report.extend(["=" * 72, "Microsoft CRT (not a Cargo registry dependency)",
+                       "Microsoft retains its rights in the CRT, VCRuntime and UCRT.",
+                       "The JPatch2 additional permission is in LICENSE-EXCEPTION.md.",
+                       "Redistribution remains subject to applicable Microsoft terms.",
+                       "https://visualstudio.microsoft.com/license-terms/",
+                       "https://learn.microsoft.com/en-us/cpp/c-runtime-library/crt-library-features",
+                       "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution",
+                       "https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution", ""])
         report.append(f"Audited registry packages: {len(seen)}")
         print(f"License audit passed: {len(seen)} locked registry packages", flush=True)
         report_text = "\n".join(report) + "\n"

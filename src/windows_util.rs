@@ -6,12 +6,12 @@ use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use winapi::shared::minwindef::{DWORD, FALSE, LPVOID};
 use winapi::um::fileapi::{GetDriveTypeW, GetLogicalDrives};
 use winapi::um::handleapi::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -310,6 +310,8 @@ pub fn force_kill_locking_jupiter_processes(
             process_label(process)
         ));
 
+        log_domino8_before_termination(process, logger, "");
+
         let mut command = hidden("taskkill.exe");
         command.arg("/F");
         if is_chp(process) {
@@ -475,6 +477,98 @@ fn process_label(process: &ProcessInfo) -> String {
     format!("PID {} | Session {} | {}", process.pid, session, path)
 }
 
+// Read the actual Windows command line while the process still exists.
+// This information is not available from Toolhelp's PROCESSENTRY32W snapshot.
+fn domino8_command_line(pid: u32) -> Result<String, String> {
+    let script = format!(
+        "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); \
+         $p = Get-WmiObject -Class Win32_Process -Filter 'ProcessId = {}' -ErrorAction Stop; \
+         if ($null -eq $p -or $null -eq $p.CommandLine) {{ exit 2 }}; \
+         [Console]::Write($p.CommandLine)",
+        pid
+    );
+    let mut child = hidden("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("не удалось запустить PowerShell: {}", error))?;
+
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let output = child
+                    .wait_with_output()
+                    .map_err(|error| format!("не удалось прочитать вывод PowerShell: {}", error))?;
+                if !status.success() {
+                    return Err(format!("WMI не вернул командную строку (код {})", status));
+                }
+                let line = String::from_utf8_lossy(&output.stdout).into_owned();
+                if line.trim().is_empty() {
+                    return Err("командная строка отсутствует или недоступна".to_string());
+                }
+                return Ok(line);
+            }
+            Ok(None) if started.elapsed() < Duration::from_secs(8) => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("таймаут получения командной строки (8 секунд)".to_string());
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("ошибка ожидания PowerShell: {}", error));
+            }
+        }
+    }
+}
+
+fn log_domino8_before_termination(process: &ProcessInfo, logger: &Arc<Logger>, prefix: &str) {
+    if !process.name.eq_ignore_ascii_case("domino8.exe") {
+        return;
+    }
+    let label = process_label(process);
+    match domino8_command_line(process.pid) {
+        Ok(line) => {
+            // Keep log records on one line even if the arguments contain line breaks.
+            let line = line.replace('\r', "\\r").replace('\n', "\\n");
+            logger.info(format!(
+                "{}domino8.exe перед завершением: {} | CommandLine: {}",
+                prefix, label, line
+            ));
+        }
+        Err(error) => logger.warn(format!(
+            "{}domino8.exe перед завершением: {} | CommandLine: недоступна ({})",
+            prefix, label, error
+        )),
+    }
+}
+
+fn is_descendant_of(
+    mut pid: u32,
+    ancestor_pid: u32,
+    by_pid: &HashMap<u32, &ProcessInfo>,
+) -> bool {
+    let mut visited = HashSet::new();
+    for _ in 0..32 {
+        let Some(info) = by_pid.get(&pid) else {
+            return false;
+        };
+        pid = info.parent_pid;
+        if pid == ancestor_pid {
+            return true;
+        }
+        if pid == 0 || !visited.insert(pid) {
+            return false;
+        }
+    }
+    false
+}
+
 fn terminate_pid(pid: u32) -> bool {
     let handle = unsafe { OpenProcess(PROCESS_TERMINATE, FALSE, pid) };
     if handle.is_null() {
@@ -535,6 +629,7 @@ fn terminate_matching_once(
         .filter(|pid| !has_protected_descendant(*pid, &processes, &protected))
         .collect();
     let prefix = if guard { "Guard: " } else { "" };
+    let mut logged_domino8 = HashSet::new();
 
     let mut rm_sorted: Vec<u32> = restart_manager.iter().copied().collect();
     rm_sorted.sort_unstable();
@@ -561,6 +656,16 @@ fn terminate_matching_once(
                 logger.warn(format!("{}Пропущено дерево chp.exe PID {}: в дереве есть Windows-служба", prefix, pid));
                 continue;
             }
+            // taskkill /T can also close domino8.exe descendants. Capture their
+            // command lines before terminating the parent process.
+            for child in &processes {
+                if child.name.eq_ignore_ascii_case("domino8.exe")
+                    && is_descendant_of(child.pid, *pid, &by_pid)
+                    && logged_domino8.insert(child.pid)
+                {
+                    log_domino8_before_termination(child, logger, prefix);
+                }
+            }
             terminate_chp_tree(process, logger, guard);
         }
     }
@@ -578,6 +683,9 @@ fn terminate_matching_once(
             if restart_manager.contains(&pid) && services::service_pids()?.contains(&pid) {
                 logger.warn(format!("{}Пропущен процесс службы Windows: PID {}", prefix, pid));
                 continue;
+            }
+            if process.name.eq_ignore_ascii_case("domino8.exe") && logged_domino8.insert(pid) {
+                log_domino8_before_termination(process, logger, prefix);
             }
             if restart_manager.contains(&pid) {
                 match hidden("taskkill.exe")
@@ -922,6 +1030,43 @@ mod tests {
         let safe_chp = related_chp_pids(&processes, &direct, &protected);
         assert!(safe_chp.contains(&100));
         // chp.exe PID 100 cannot be sent /T because the tree includes PID 102.
+    }
+
+    #[test]
+    fn domino8_descendants_are_identified_before_chp_tree_kill() {
+        let processes = vec![
+            ProcessInfo {
+                pid: 100,
+                parent_pid: 1,
+                name: "chp.exe".into(),
+                path: None,
+                session_id: Some(7),
+            },
+            ProcessInfo {
+                pid: 101,
+                parent_pid: 100,
+                name: "cmd.exe".into(),
+                path: None,
+                session_id: Some(7),
+            },
+            ProcessInfo {
+                pid: 102,
+                parent_pid: 101,
+                name: "domino8.exe".into(),
+                path: Some(PathBuf::from(r"C:\JP\JUPITER\BIN\domino8.exe")),
+                session_id: Some(7),
+            },
+            ProcessInfo {
+                pid: 103,
+                parent_pid: 1,
+                name: "domino8.exe".into(),
+                path: None,
+                session_id: Some(8),
+            },
+        ];
+        let by_pid = processes.iter().map(|p| (p.pid, p)).collect::<HashMap<_, _>>();
+        assert!(is_descendant_of(102, 100, &by_pid));
+        assert!(!is_descendant_of(103, 100, &by_pid));
     }
 
     #[test]

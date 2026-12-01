@@ -146,7 +146,22 @@ def main():
                 if not p.is_relative_to(crate.resolve()) or not p.is_file():
                     raise RuntimeError(f"Missing package license file: {key}")
                 notices.add(p)
-            if not notices:
+            # The two winapi GNU import-library crates v0.4.0 predate inclusion
+            # of standalone license files in the registry archive. Upstream
+            # winapi-rs tag 0.3.9 contains manifests for precisely these two
+            # versions and byte-identical license files in i686/ and x86_64/.
+            # Preserve the reviewed upstream files outside vendor/ so Cargo
+            # checksums stay valid. Do not waive this check for other versions.
+            upstream = []
+            if not notices and key in {
+                ("winapi-i686-pc-windows-gnu", "0.4.0"),
+                ("winapi-x86_64-pc-windows-gnu", "0.4.0"),
+            } and expression == "MIT/Apache-2.0":
+                upstream_dir = source / "licenses/winapi-gnu-0.4.0"
+                upstream = [upstream_dir / "LICENSE-MIT", upstream_dir / "LICENSE-APACHE"]
+                if not all(p.is_file() for p in upstream):
+                    raise RuntimeError(f"Missing reviewed upstream winapi licenses: {key}")
+            if not notices and not upstream:
                 raise RuntimeError(f"No original license/notice file found: {key}")
             heading = f"{key[0]} {key[1]} | {expression} | accepted: {' AND '.join(selection)}"
             print(heading, flush=True)
@@ -154,6 +169,12 @@ def main():
             for p in sorted(notices):
                 report.extend([f"--- {p.relative_to(crate).as_posix()} ---",
                                p.read_text(encoding="utf-8", errors="replace"), ""])
+            if upstream:
+                architecture = "i686" if key[0].startswith("winapi-i686") else "x86_64"
+                report.append(f"Reviewed upstream license source: https://github.com/retep998/winapi-rs/tree/0.3.9/{architecture}")
+                for p in upstream:
+                    report.extend([f"--- {p.relative_to(source).as_posix()} ---",
+                                   p.read_text(encoding="utf-8"), ""])
         if seen != set(expected):
             raise RuntimeError(f"Missing locked packages: {sorted(set(expected) - seen)}")
 

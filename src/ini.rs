@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Additional permission for Microsoft CRT: see LICENSE-EXCEPTION.md.
 // Copyright (C) 2026 bratietokone
 // Original project: https://github.com/bratietokone/JPatch2
 

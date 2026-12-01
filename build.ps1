@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Additional permission for Microsoft CRT: see LICENSE-EXCEPTION.md.
+# Copyright (C) 2026 bratietokone
 $ErrorActionPreference = "Stop"
 
 Write-Host "JPatch2 - release build (Rust 1.76.0 legacy Windows baseline)"

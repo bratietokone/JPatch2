@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 bratietokone
+// Original project: https://github.com/bratietokone/JPatch2
+
 use chrono::Local;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;

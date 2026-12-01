@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 bratietokone
+// Original project: https://github.com/bratietokone/JPatch2
+
 use chrono::NaiveDateTime;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;

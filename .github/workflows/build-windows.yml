@@ -74,6 +74,9 @@ jobs:
           Copy-Item target\x86_64-pc-windows-msvc\release\JPatch2.exe dist\JPatch2.exe
           Copy-Item README.md dist\README.md
           Copy-Item CHANGELOG.md dist\CHANGELOG.md
+          Copy-Item LICENSE dist\LICENSE
+          Copy-Item NOTICE.md dist\NOTICE.md
+          Copy-Item CONTRIBUTING.md dist\CONTRIBUTING.md
           Get-FileHash dist\JPatch2.exe -Algorithm SHA256 | Format-List | Out-File dist\SHA256.txt
 
       - name: Prepare release notes
@@ -193,7 +196,10 @@ jobs:
             "dist\JPatch2.exe",
             "dist\SHA256.txt",
             "dist\README.md",
-            "dist\CHANGELOG.md"
+            "dist\CHANGELOG.md",
+            "dist\LICENSE",
+            "dist\NOTICE.md",
+            "dist\CONTRIBUTING.md"
           )
 
           gh release view $tag --json tagName 2>$null | Out-Null
@@ -280,7 +286,7 @@ jobs:
           gh release view $tag --json tagName 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "GitHub Release $tag не существует" }
 
-          gh release upload $tag dist\README.md dist\CHANGELOG.md --clobber
+          gh release upload $tag dist\README.md dist\CHANGELOG.md dist\LICENSE dist\NOTICE.md dist\CONTRIBUTING.md --clobber
           if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить README/CHANGELOG в GitHub Release $tag" }
           gh release edit $tag --title "JPatch2 $version" --notes-file dist\RELEASE_NOTES.md
           if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить описание GitHub Release $tag" }

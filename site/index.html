@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f7f9fc">
+<link rel="icon" type="image/png" href="assets/jpatch-256.png">
 <meta name="description" content="JPatch2 — утилита для разового и массового обновления Jupiter 11.7 и создания резервных копий в Windows.">
 <title>JPatch2 — обновление Jupiter</title>
 <style>
@@ -13,7 +14,7 @@
   .container{width:min(1100px,calc(100% - 42px));margin:auto}
   .top{height:76px;display:flex;align-items:center;justify-content:space-between;gap:18px}
   .brand{display:flex;align-items:center;gap:11px;font-weight:800;font-size:22px;letter-spacing:-.6px}
-  .logo{height:35px;width:35px;border-radius:10px;background:#e7eeff;color:var(--blue);display:grid;place-items:center;font-size:20px}
+  .logo{height:35px;width:35px;border-radius:10px;display:grid;place-items:center;overflow:hidden}.logo img{height:35px;width:35px;display:block}
   nav{display:flex;align-items:center;gap:24px;color:#50637e;font-size:14px}nav a:hover{color:var(--blue)}
   .button{display:inline-flex;align-items:center;justify-content:center;gap:11px;min-height:49px;padding:11px 22px;border-radius:11px;border:1px solid transparent;font-weight:700;transition:.15s ease;background:var(--blue);color:white;box-shadow:0 6px 20px rgba(40,93,235,.15)}.button:hover{background:#184bd0;transform:translateY(-1px)}
   .button.secondary{color:var(--blue);background:#fff;border-color:#c9d6f5;box-shadow:none}.button.secondary:hover{background:#ecf2ff}
@@ -34,7 +35,7 @@
 </head>
 <body>
 <div class="container">
-<header class="top"><a href="#top" class="brand" aria-label="JPatch2, на главную"><span class="logo">↻</span>JPatch2</a><nav aria-label="Навигация"><a href="#features">Возможности</a><a href="#screenshots">Интерфейс</a><a href="#download">Скачать</a></nav></header>
+<header class="top"><a href="#top" class="brand" aria-label="JPatch2, на главную"><span class="logo"><img src="assets/jpatch-256.png" alt=""></span>JPatch2</a><nav aria-label="Навигация"><a href="#features">Возможности</a><a href="#screenshots">Интерфейс</a><a href="#download">Скачать</a></nav></header>
 <main id="top">
 <div class="hero"><div class="hero-copy"><p class="eyebrow">Утилита обновления Jupiter</p><h1>Обновления Jupiter. Проще и надёжнее.</h1><p class="lead">Установка патчей для Jupiter 11.7, резервные копии и массовое обновление нескольких установок в одном приложении.</p><div class="actions"><a class="button" href="download/JPatch2.exe" download>↓ &nbsp; Скачать JPatch2 2.4.8</a><a class="button secondary" href="#screenshots">Посмотреть интерфейс</a></div><p class="meta">Windows x64 · Не требует установки · Запрашивает права администратора</p></div></div>
 <section id="features"><p class="eyebrow">Возможности</p><h2>Всё необходимое для обновления</h2><p class="section-intro">Один инструмент для обслуживания одной или нескольких установок Jupiter — с понятными этапами и контролем результата.</p><div class="features">
@@ -47,5 +48,5 @@
 </div></section>
 <section id="screenshots"><p class="eyebrow">Интерфейс</p><h2>Понятно с первого запуска</h2><p class="section-intro">Все основные операции доступны через лаконичный интерфейс.</p><div class="screens"><figure class="screen"><img loading="lazy" src="assets/single.webp" alt="Окно разового обновления JPatch2" width="1026" height="816"><figcaption>Разовое обновление</figcaption></figure><figure class="screen"><img loading="lazy" src="assets/bulk.webp" alt="Окно массового обновления JPatch2" width="1026" height="816"><figcaption>Массовое обновление</figcaption></figure></div></section>
 <section id="download"><div class="download-panel"><div><p class="eyebrow">JPatch2 2.4.8</p><h2>Готов к использованию</h2><p>Для Jupiter 11.7 и 64-битных систем Windows. Скачайте исполняемый файл и запустите его.</p></div><a class="button" href="download/JPatch2.exe" download>↓ &nbsp; Скачать EXE</a></div><p class="notes">Размер: около 0,86 МБ · <a href="download/SHA256.txt" style="text-decoration:underline">Проверить SHA-256</a> · Сборка CI v2.4.8</p><div class="hash"><strong>SHA-256:</strong> 0CA25FF7F4CECD1F0858C0C22B2F4FBF082BCB52F5B16EA8636ED54B7D458F18</div></section>
-</main><footer><span>JPatch2 · Утилита обновления Jupiter</span><span>Сайт содержит только описание и готовую сборку. Исходный код и внутренняя документация не публикуются.</span></footer>
+</main><footer><span>JPatch2 · Утилита обновления Jupiter</span><span>Независимый проект, неофициальная утилита для Jupiter. <a href="https://github.com/bratietokone/JPatch2">Исходный код</a> · <a href="https://github.com/bratietokone/JPatch2/blob/main/LICENSE">GPL-3.0-only</a> · © 2026 bratietokone</span></footer>
 </div></body></html>

@@ -1,0 +1,30 @@
+name: Validate JPatch2 Windows PR
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.76
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.76.0
+          targets: x86_64-pc-windows-msvc
+      - name: Test release
+        run: cargo test --release --locked --target x86_64-pc-windows-msvc
+      - name: Build release
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: Upload test build
+        uses: actions/upload-artifact@v4
+        with:
+          name: JPatch2-Windows-x64-PR
+          path: target/x86_64-pc-windows-msvc/release/JPatch2.exe

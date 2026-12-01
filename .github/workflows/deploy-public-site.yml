@@ -10,35 +10,29 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout private source repository
+      - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Validate public website assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          for file in site/index.html site/styles.css site/images/single-update.png site/images/batch-update.png site/images/retry-dialog.png; do
-            test -f "$file" || { echo "Missing public site asset: $file"; exit 1; }
-          done
-
-      - name: Download verified official JPatch2 release from private GitHub
-        shell: bash
+      - name: Validate release links and published assets
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           set -euo pipefail
           tag="$(tr -d '\r\n ' < site/release-version.txt)"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag"; exit 1; }
-          mkdir -p site/download
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'JPatch2.exe' --dir site/download
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -f site/assets/jpatch-256.png
+          test -f site/index.html
+          assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+          for name in JPatch2.exe JPatch2-source.zip LICENSE NOTICE.md THIRD_PARTY_LICENSES.txt; do
+            grep -Fxq "$name" <<< "$assets"
+            grep -Fq "/releases/download/$tag/$name" site/index.html
+          done
           expected="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | select(.name == "JPatch2.exe") | .digest')"
-          [[ "$expected" =~ ^sha256:[a-fA-F0-9]{64}$ ]] || { echo "Missing GitHub release digest"; exit 1; }
-          actual="$(sha256sum site/download/JPatch2.exe | cut -d' ' -f1)"
-          [[ "${expected#sha256:}" == "$actual" ]] || { echo "Release SHA256 mismatch"; exit 1; }
-          printf '%s  JPatch2.exe\n' "$actual" > site/download/SHA256.txt
-          printf 'Verified release %s: %s\n' "$tag" "$actual"
-
-      - name: Publish only public website assets to Cloudflare
+          [[ "$expected" =~ ^sha256:[a-fA-F0-9]{64}$ ]]
+          actual="$(awk '{print tolower($1)}' site/download/SHA256.txt)"
+          [[ "${expected#sha256:}" == "$actual" ]]
+          grep -Fiq "$actual" site/index.html
+      - name: Publish site to Cloudflare
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

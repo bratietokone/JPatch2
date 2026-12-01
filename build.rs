@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Additional permission for Microsoft CRT: see LICENSE-EXCEPTION.md.
+// Copyright (C) 2026 bratietokone
+// Original project: https://github.com/bratietokone/JPatch2
+
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
@@ -5,7 +10,7 @@ fn main() {
 
     let manifest = r#"
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="2.4.7.0" processorArchitecture="*" name="Jupiter.JPatch2" type="win32"/>
+  <assemblyIdentity version="APP_VERSION" processorArchitecture="*" name="JPatch2.Application" type="win32"/>
   <description>JPatch2</description>
   <dependency>
     <dependentAssembly>
@@ -33,14 +38,17 @@ fn main() {
 </assembly>
 "#;
 
+    let app_version = format!("{}.0", env!("CARGO_PKG_VERSION"));
+    let manifest = manifest.replace("APP_VERSION", &app_version);
     let mut res = winres::WindowsResource::new();
     res.set_icon("assets/jpatch.ico");
-    res.set_manifest(manifest);
+    res.set_manifest(&manifest);
     res.set("FileDescription", "JPatch2");
     res.set("ProductName", "JPatch2");
-    res.set("CompanyName", "Jupiter");
-    res.set("FileVersion", "2.4.7.0");
-    res.set("ProductVersion", "2.4.7.0");
+    res.set("CompanyName", "bratietokone");
+    res.set("LegalCopyright", "Copyright (C) 2026 bratietokone");
+    res.set("FileVersion", &app_version);
+    res.set("ProductVersion", &app_version);
     res.set("OriginalFilename", "JPatch2.exe");
     res.compile().expect("failed to compile Windows resources");
 }

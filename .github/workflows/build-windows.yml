@@ -52,11 +52,11 @@ jobs:
 
       - name: Run tests
         shell: pwsh
-        run: cargo test --release --target x86_64-pc-windows-msvc
+        run: cargo test --release --locked --target x86_64-pc-windows-msvc
 
       - name: Build release
         shell: pwsh
-        run: cargo build --release --target x86_64-pc-windows-msvc
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
 
       - name: Verify standalone legacy Windows imports
         shell: pwsh
@@ -74,7 +74,19 @@ jobs:
           Copy-Item target\x86_64-pc-windows-msvc\release\JPatch2.exe dist\JPatch2.exe
           Copy-Item README.md dist\README.md
           Copy-Item CHANGELOG.md dist\CHANGELOG.md
+          Copy-Item LICENSE dist\LICENSE
+          Copy-Item LICENSE-EXCEPTION.md dist\LICENSE-EXCEPTION.md
+          Copy-Item NOTICE.md dist\NOTICE.md
+          Copy-Item CONTRIBUTING.md dist\CONTRIBUTING.md
           Get-FileHash dist\JPatch2.exe -Algorithm SHA256 | Format-List | Out-File dist\SHA256.txt
+
+      - name: Audit licenses and package corresponding source
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw "Cannot install stable Cargo for vendoring" }
+          python scripts/release_licenses.py
+          if ($LASTEXITCODE -ne 0) { throw "License/source audit failed" }
 
       - name: Prepare release notes
         if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Refresh release v')))
@@ -193,7 +205,14 @@ jobs:
             "dist\JPatch2.exe",
             "dist\SHA256.txt",
             "dist\README.md",
-            "dist\CHANGELOG.md"
+            "dist\CHANGELOG.md",
+            "dist\LICENSE",
+            "dist\LICENSE-EXCEPTION.md",
+            "dist\NOTICE.md",
+            "dist\CONTRIBUTING.md",
+            "dist\THIRD_PARTY_LICENSES.txt",
+            "dist\JPatch2-source.zip",
+            "dist\SOURCE_SHA256.txt"
           )
 
           gh release view $tag --json tagName 2>$null | Out-Null
@@ -243,10 +262,7 @@ jobs:
           Set-Content -Path "site/index.html" -Value $html -Encoding utf8 -NoNewline
           Set-Content -Path "site/release-version.txt" -Value "v$version" -Encoding ascii
           Set-Content -Path "site/download/SHA256.txt" -Value "$hash  JPatch2.exe" -Encoding ascii
-          Copy-Item -Path $releaseExe -Destination "site/download/JPatch2.exe" -Force
-
-          $siteHash = (Get-FileHash "site/download/JPatch2.exe" -Algorithm SHA256).Hash.ToUpperInvariant()
-          if ($siteHash -ne $hash) { throw "Несовпадение SHA256 релиза и сайта" }
+          # Public downloads are linked directly to immutable version-specific GitHub Release assets.
           $publishedHtml = Get-Content "site/index.html" -Raw -Encoding utf8
           if (-not $publishedHtml.Contains($hash) -or -not $publishedHtml.Contains("JPatch2 $version")) {
             throw "Контент сайта не отражает новую сборку"
@@ -254,7 +270,7 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add site/index.html site/release-version.txt site/download/JPatch2.exe site/download/SHA256.txt
+          git add site/index.html site/release-version.txt site/download/SHA256.txt
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Site already matches v$version"

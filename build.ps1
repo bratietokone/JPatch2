@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Additional permission for Microsoft CRT: see LICENSE-EXCEPTION.md.
+# Copyright (C) 2026 bratietokone
 $ErrorActionPreference = "Stop"
 
 Write-Host "JPatch2 - release build (Rust 1.76.0 legacy Windows baseline)"
@@ -30,6 +33,10 @@ New-Item -ItemType Directory -Force -Path "dist" | Out-Null
 Copy-Item $exe "dist\JPatch2.exe" -Force
 Copy-Item "README.md" "dist\README.md" -Force
 Copy-Item "CHANGELOG.md" "dist\CHANGELOG.md" -Force
+Copy-Item "LICENSE" "dist\LICENSE" -Force
+Copy-Item "LICENSE-EXCEPTION.md" "dist\LICENSE-EXCEPTION.md" -Force
+Copy-Item "NOTICE.md" "dist\NOTICE.md" -Force
+Copy-Item "CONTRIBUTING.md" "dist\CONTRIBUTING.md" -Force
 Get-FileHash "dist\JPatch2.exe" -Algorithm SHA256 | Format-List | Out-File "dist\SHA256.txt"
 
 Write-Host "Готово: dist\JPatch2.exe"

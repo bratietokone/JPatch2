@@ -195,7 +195,8 @@ def main():
                         "--target", "x86_64-pc-windows-msvc", "--target-dir", str(work / "verify")],
                        cwd=source, check=True)
         archive_path = OUT / "JPatch2-source.zip"
-        with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        # Some registry archives preserve Unix-epoch mtimes; ZIP dates start in 1980.
+        with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6, strict_timestamps=False) as archive:
             for p in sorted(source.rglob("*")):
                 if p.is_file():
                     archive.write(p, Path("JPatch2") / p.relative_to(source))

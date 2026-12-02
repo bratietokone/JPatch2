@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install Rust 1.76.0
         uses: dtolnay/rust-toolchain@stable
@@ -25,7 +27,7 @@ jobs:
           targets: x86_64-pc-windows-msvc
 
       - name: Validate release version
-        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Refresh release v')))
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Refresh release v') || startsWith(github.event.head_commit.message, 'Rebuild release v')))
         shell: pwsh
         env:
           RELEASE_MESSAGE: ${{ github.event.head_commit.message }}
@@ -41,6 +43,8 @@ jobs:
               $requestedTag = $firstLine.Substring('Release '.Length)
             } elseif ($firstLine.StartsWith('Refresh release v')) {
               $requestedTag = $firstLine.Substring('Refresh release '.Length)
+            } elseif ($firstLine.StartsWith('Rebuild release v')) {
+              $requestedTag = $firstLine.Substring('Rebuild release '.Length)
             } else {
               throw "Не удалось определить релизный тег из commit message"
             }
@@ -89,7 +93,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "License/source audit failed" }
 
       - name: Prepare release notes
-        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Refresh release v')))
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Refresh release v') || startsWith(github.event.head_commit.message, 'Rebuild release v')))
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -191,8 +195,16 @@ jobs:
             Write-Host "Created tag $tag"
           }
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v'))
+      - name: Preserve previous build and update existing release tag
+        if: github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Rebuild release v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          $tag = "v$($match.Matches[0].Groups[1].Value)"
+          $expected = [regex]::Match($env:RELEASE_MESSAGE, '(?m)^Previous-tag: ([0-9a-f]{40})\s*        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Rebuild release v')))
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -230,7 +242,268 @@ jobs:
           }
 
       - name: Synchronize public website download with release build
-        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v'))
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Rebuild release v')))
+        shell: pwsh
+        run: |
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) { throw "Не удалось определить версию программы" }
+          $version = $match.Matches[0].Groups[1].Value
+          $releaseExe = "dist/JPatch2.exe"
+          if (-not (Test-Path $releaseExe)) { throw "Отсутствует релизный EXE" }
+          $hash = (Get-FileHash $releaseExe -Algorithm SHA256).Hash.ToUpperInvariant()
+
+          git fetch origin main
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось получить origin/main" }
+          git checkout -B main origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось переключиться на main" }
+
+          $siteVersion = (Get-Content "site/release-version.txt" -Raw).Trim().TrimStart('v')
+          if ([version]$siteVersion -gt [version]$version) { throw "Версия сайта новее собираемого релиза" }
+          $html = Get-Content "site/index.html" -Raw -Encoding utf8
+          $oldHashText = Get-Content "site/download/SHA256.txt" -Raw
+          $oldHashMatch = [regex]::Match($oldHashText, '^[0-9a-fA-F]{64}')
+          if (-not $oldHashMatch.Success) { throw "Неверный SHA256 на сайте" }
+          $oldHash = $oldHashMatch.Value.ToUpperInvariant()
+          if (-not $html.Contains($siteVersion) -or -not $html.Contains($oldHash)) {
+            throw "Версия или SHA256 сайта не найдены в HTML"
+          }
+
+          $html = $html.Replace($siteVersion, $version).Replace($oldHash, $hash)
+          $sizeMb = ([Math]::Round((Get-Item $releaseExe).Length / 1MB, 2)).ToString("0.00", [Globalization.CultureInfo]::GetCultureInfo('ru-RU'))
+          $html = [regex]::Replace($html, 'Размер: около [0-9,]+ МБ', "Размер: около $sizeMb МБ")
+          Set-Content -Path "site/index.html" -Value $html -Encoding utf8 -NoNewline
+          Set-Content -Path "site/release-version.txt" -Value "v$version" -Encoding ascii
+          Set-Content -Path "site/download/SHA256.txt" -Value "$hash  JPatch2.exe" -Encoding ascii
+          # Public downloads are linked directly to current version-specific GitHub Release assets.
+          $publishedHtml = Get-Content "site/index.html" -Raw -Encoding utf8
+          if (-not $publishedHtml.Contains($hash) -or -not $publishedHtml.Contains("JPatch2 $version")) {
+            throw "Контент сайта не отражает новую сборку"
+          }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/index.html site/release-version.txt site/download/SHA256.txt
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Site already matches v$version"
+          } else {
+            git commit -m "Publish website download for v$version"
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось создать commit сайта" }
+            git push origin HEAD:main
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось загрузить обновление сайта" }
+          }
+          Write-Host "Website is synchronized with release v$version; SHA256: $hash"
+
+      - name: Refresh existing GitHub Release notes and docs
+        if: github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Refresh release v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) { throw "Не удалось определить version из Cargo.toml" }
+          $version = $match.Matches[0].Groups[1].Value
+          $tag = "v$version"
+
+          gh release view $tag --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "GitHub Release $tag не существует" }
+
+          gh release upload $tag dist\README.md dist\CHANGELOG.md --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить README/CHANGELOG в GitHub Release $tag" }
+          gh release edit $tag --title "JPatch2 $version" --notes-file dist\RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить описание GitHub Release $tag" }
+)
+          if (-not $expected.Success) { throw "Rebuild requires Previous-tag SHA in commit message" }
+          $old = $expected.Groups[1].Value
+          $new = "${{ github.sha }}"
+          git fetch origin main --tags --force
+          if ($LASTEXITCODE -ne 0) { throw "Cannot fetch release refs" }
+          if ((git rev-parse origin/main).Trim() -ne $new) { throw "main advanced; rebuild stopped" }
+          $actual = (git rev-parse "refs/tags/$tag").Trim()
+          if ($LASTEXITCODE -ne 0 -or ($actual -ne $old -and $actual -ne $new)) { throw "Unexpected existing tag: $actual" }
+          git merge-base --is-ancestor $old $new
+          if ($LASTEXITCODE -ne 0) { throw "Rebuild must descend from the previous release" }
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $release.immutable -or $release.draft) { throw "Expected a mutable published release" }
+          $short = $old.Substring(0,12)
+          $archiveTag = "archive/$tag-$short"
+          $archiveRef = "refs/tags/$archiveTag"
+          $save = [ordered]@{"JPatch2-source.zip"="JPatch2-source-$short.zip";"SHA256.txt"="SHA256-$short.txt";"SOURCE_SHA256.txt"="SOURCE_SHA256-$short.txt"}
+          $names = @($release.assets | ForEach-Object { $_.name })
+          $tmp = Join-Path $env:RUNNER_TEMP "jpatch-previous-$short"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          foreach ($original in $save.Keys) {
+            $archived = $save[$original]
+            if ($names -contains $archived) { continue }
+            if ($actual -ne $old) { throw "Missing previous archived asset: $archived" }
+            $asset = $release.assets | Where-Object { $_.name -eq $original } | Select-Object -First 1
+            if (-not $asset -or $asset.digest -notmatch '^sha256:[a-fA-F0-9]{64}        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Rebuild release v')))
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) { throw "Не удалось определить version из Cargo.toml" }
+          $version = $match.Matches[0].Groups[1].Value
+          $tag = "v$version"
+          $assets = @(
+            "dist\JPatch2.exe",
+            "dist\SHA256.txt",
+            "dist\README.md",
+            "dist\CHANGELOG.md",
+            "dist\LICENSE",
+            "dist\LICENSE-EXCEPTION.md",
+            "dist\NOTICE.md",
+            "dist\CONTRIBUTING.md",
+            "dist\THIRD_PARTY_LICENSES.txt",
+            "dist\JPatch2-source.zip",
+            "dist\SOURCE_SHA256.txt"
+          )
+
+          gh release view $tag --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить файлы GitHub Release $tag" }
+            gh release edit $tag --title "JPatch2 $version" --notes-file dist\RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить GitHub Release $tag" }
+          } else {
+            gh release create $tag @assets `
+              --verify-tag `
+              --title "JPatch2 $version" `
+              --notes-file dist\RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось создать GitHub Release $tag" }
+          }
+
+      - name: Synchronize public website download with release build
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Rebuild release v')))
+        shell: pwsh
+        run: |
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) { throw "Не удалось определить версию программы" }
+          $version = $match.Matches[0].Groups[1].Value
+          $releaseExe = "dist/JPatch2.exe"
+          if (-not (Test-Path $releaseExe)) { throw "Отсутствует релизный EXE" }
+          $hash = (Get-FileHash $releaseExe -Algorithm SHA256).Hash.ToUpperInvariant()
+
+          git fetch origin main
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось получить origin/main" }
+          git checkout -B main origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось переключиться на main" }
+
+          $siteVersion = (Get-Content "site/release-version.txt" -Raw).Trim().TrimStart('v')
+          if ([version]$siteVersion -gt [version]$version) { throw "Версия сайта новее собираемого релиза" }
+          $html = Get-Content "site/index.html" -Raw -Encoding utf8
+          $oldHashText = Get-Content "site/download/SHA256.txt" -Raw
+          $oldHashMatch = [regex]::Match($oldHashText, '^[0-9a-fA-F]{64}')
+          if (-not $oldHashMatch.Success) { throw "Неверный SHA256 на сайте" }
+          $oldHash = $oldHashMatch.Value.ToUpperInvariant()
+          if (-not $html.Contains($siteVersion) -or -not $html.Contains($oldHash)) {
+            throw "Версия или SHA256 сайта не найдены в HTML"
+          }
+
+          $html = $html.Replace($siteVersion, $version).Replace($oldHash, $hash)
+          $sizeMb = ([Math]::Round((Get-Item $releaseExe).Length / 1MB, 2)).ToString("0.00", [Globalization.CultureInfo]::GetCultureInfo('ru-RU'))
+          $html = [regex]::Replace($html, 'Размер: около [0-9,]+ МБ', "Размер: около $sizeMb МБ")
+          Set-Content -Path "site/index.html" -Value $html -Encoding utf8 -NoNewline
+          Set-Content -Path "site/release-version.txt" -Value "v$version" -Encoding ascii
+          Set-Content -Path "site/download/SHA256.txt" -Value "$hash  JPatch2.exe" -Encoding ascii
+          # Public downloads are linked directly to immutable version-specific GitHub Release assets.
+          $publishedHtml = Get-Content "site/index.html" -Raw -Encoding utf8
+          if (-not $publishedHtml.Contains($hash) -or -not $publishedHtml.Contains("JPatch2 $version")) {
+            throw "Контент сайта не отражает новую сборку"
+          }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/index.html site/release-version.txt site/download/SHA256.txt
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Site already matches v$version"
+          } else {
+            git commit -m "Publish website download for v$version"
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось создать commit сайта" }
+            git push origin HEAD:main
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось загрузить обновление сайта" }
+          }
+          Write-Host "Website is synchronized with release v$version; SHA256: $hash"
+
+      - name: Refresh existing GitHub Release notes and docs
+        if: github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Refresh release v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) { throw "Не удалось определить version из Cargo.toml" }
+          $version = $match.Matches[0].Groups[1].Value
+          $tag = "v$version"
+
+          gh release view $tag --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "GitHub Release $tag не существует" }
+
+          gh release upload $tag dist\README.md dist\CHANGELOG.md --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить README/CHANGELOG в GitHub Release $tag" }
+          gh release edit $tag --title "JPatch2 $version" --notes-file dist\RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить описание GitHub Release $tag" }
+) { throw "Missing previous asset digest: $original" }
+            gh release download $tag --pattern $original --dir $tmp --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Could not preserve $original" }
+            $file = Join-Path $tmp $original
+            if ((Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $asset.digest.Substring(7).ToLowerInvariant()) { throw "Previous asset digest mismatch: $original" }
+            Rename-Item $file $archived -Force
+            gh release upload $tag (Join-Path $tmp $archived)
+            if ($LASTEXITCODE -ne 0) { throw "Could not upload preserved asset $archived" }
+          }
+          if ($actual -eq $old) {
+            git push --atomic "--force-with-lease=refs/tags/${tag}:${old}" origin "${old}:${archiveRef}" "${new}:refs/tags/$tag"
+            if ($LASTEXITCODE -ne 0) { throw "Could not preserve old tag and update current release tag" }
+          } else {
+            git push origin "${old}:${archiveRef}"
+            if ($LASTEXITCODE -ne 0) { throw "Could not verify original release tag" }
+          }
+          $notes = @("", "### Пересборка без изменения версии", "Текущий EXE и JPatch2-source.zip соответствуют коммиту $new.", "Предыдущая сборка: тег $archiveTag, архив JPatch2-source-$short.zip, контрольные суммы SHA256-$short.txt и SOURCE_SHA256-$short.txt.")
+          Add-Content -Path dist\RELEASE_NOTES.md -Value $notes -Encoding UTF8
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Rebuild release v')))
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) { throw "Не удалось определить version из Cargo.toml" }
+          $version = $match.Matches[0].Groups[1].Value
+          $tag = "v$version"
+          $assets = @(
+            "dist\JPatch2.exe",
+            "dist\SHA256.txt",
+            "dist\README.md",
+            "dist\CHANGELOG.md",
+            "dist\LICENSE",
+            "dist\LICENSE-EXCEPTION.md",
+            "dist\NOTICE.md",
+            "dist\CONTRIBUTING.md",
+            "dist\THIRD_PARTY_LICENSES.txt",
+            "dist\JPatch2-source.zip",
+            "dist\SOURCE_SHA256.txt"
+          )
+
+          gh release view $tag --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить файлы GitHub Release $tag" }
+            gh release edit $tag --title "JPatch2 $version" --notes-file dist\RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось обновить GitHub Release $tag" }
+          } else {
+            gh release create $tag @assets `
+              --verify-tag `
+              --title "JPatch2 $version" `
+              --notes-file dist\RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось создать GitHub Release $tag" }
+          }
+
+      - name: Synchronize public website download with release build
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (startsWith(github.event.head_commit.message, 'Release v') || startsWith(github.event.head_commit.message, 'Rebuild release v')))
         shell: pwsh
         run: |
           $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
